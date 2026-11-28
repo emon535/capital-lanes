@@ -18,7 +18,9 @@ type Geometry = {
 
 const GOLD = "#d4b06a";
 // Widest side-to-side swing of the road, in px, whatever the screen width.
-const MAX_SWAY = 140;
+const MAX_SWAY = 50;
+// Vertical distance for one full left-right-left drift of the road, in px.
+const PERIOD = 1600;
 
 function clamp(v: number, lo: number, hi: number) {
   return Math.max(lo, Math.min(hi, v));
@@ -52,7 +54,7 @@ function measure(main: HTMLElement): Geometry | null {
   const outer = w - roadW / 2 - 6;
   const lo = Math.min(inner, outer);
   const hi = Math.max(inner, outer);
-  const xa = Math.min(hi, lo + 20);
+  const xa = Math.min(hi, lo + 30);
   const xb = Math.min(hi, xa + MAX_SWAY);
   const f = (n: number) => n.toFixed(1);
   const last = boxes.length - 1;
@@ -63,7 +65,7 @@ function measure(main: HTMLElement): Geometry | null {
   const turnY = zTop + roadW * 0.6 + 10;
   const end = { x: w / 2, y: zBot - roadW * 0.9 };
 
-  const period = clamp(w * 0.5, 420, 760);
+  const period = PERIOD;
   let x = xb;
   let y = 0;
   let d = `M${f(x)},${f(y)}`;
