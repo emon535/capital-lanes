@@ -184,14 +184,13 @@ export default async function QuotePage({ searchParams }: { searchParams: SP }) 
                     return (
                       <li key={v} className={chosen ? "offer chosen" : "offer"}>
                         <div className="ph">
-                          {/* Unsplash serves resized images itself, so a plain img is enough here. */}
+                          {/* Pre-sized cut-out images; next/image would add nothing here. */}
                           {/* eslint-disable-next-line @next/next/no-img-element */}
                           <img
-                            src={fleetPhoto(info, 480, 300)}
-                            srcSet={`${fleetPhoto(info, 480, 300)} 1x, ${fleetPhoto(info, 960, 600)} 2x`}
+                            src={fleetPhoto(info, 600)}
+                            srcSet={`${fleetPhoto(info, 600)} 600w, ${fleetPhoto(info, 1200)} 1200w`}
+                            sizes="(min-width: 640px) 200px, 116px"
                             alt={info.photoAlt}
-                            width={480}
-                            height={300}
                             loading="lazy"
                           />
                           {chosen && <span className="tag">Your choice</span>}

@@ -37,60 +37,47 @@ export const PROMISE = [
   },
 ] as const;
 
-// Fleet photos: representative royalty-free photos from Unsplash (free for commercial use,
-// https://unsplash.com/license), hot-linked from Unsplash's image CDN. Swap for photos of
-// Capital Lane's own cars when they are ready: put them in public/fleet/ and change `photo`.
-const unsplash = (id: string) => `https://images.unsplash.com/${id}`;
+// Fleet images: cut-out cars (background removed) in public/fleet/, made from free-licence
+// Unsplash photos (https://unsplash.com/license; sources in public/fleet/CREDITS.txt).
+// To use photos of Capital Lane's own cars, replace <class>-600.webp and <class>-1200.webp
+// (transparent background, car facing left, trimmed to the car).
 
 export const VEHICLES = {
   standard: {
     model: "Saloon",
     description: "A clean, comfortable saloon for everyday journeys and airport runs.",
-    photo: unsplash("photo-1547731034-4c72e102212c"),
-    photoAlt: "Black saloon car, side view",
-    crop: "",
-    credit: "Arteum.ro on Unsplash",
+    photo: "/fleet/standard",
+    photoAlt: "Black saloon car",
   },
   "business-comfort": {
     model: "Premium saloon",
     description: "A newer premium saloon with extra legroom and boot space.",
-    photo: unsplash("photo-1714434087684-a2f4816ca832"),
-    photoAlt: "Black premium saloon parked outside a building",
-    crop: "&crop=focalpoint&fp-x=0.5&fp-y=0.56&fp-z=1.5",
-    credit: "Rana Singh on Unsplash",
+    photo: "/fleet/business-comfort",
+    photoAlt: "Black premium saloon",
   },
   executive: {
     model: "Mercedes C-Class, E-Class or similar",
     description: "An executive car for business travel and a quieter ride.",
-    photo: unsplash("photo-1592309905620-e5b59f6dcb98"),
-    photoAlt: "Front of a black Mercedes saloon at dusk",
-    crop: "",
-    credit: "Artur Kulagin on Unsplash",
+    photo: "/fleet/executive",
+    photoAlt: "Dark grey Mercedes saloon",
   },
   luxury: {
     model: "Mercedes S-Class or similar",
     description: "Our flagship car for VIP guests, roadshows and special occasions.",
-    photo: unsplash("photo-1610099610040-ab19f3a5ec35"),
-    photoAlt: "Black Mercedes S-Class on a cobbled street",
-    crop: "&crop=focalpoint&fp-x=0.52&fp-y=0.6&fp-z=1.25",
-    credit: "Martin Katler on Unsplash",
+    photo: "/fleet/luxury",
+    photoAlt: "Black Mercedes S-Class",
   },
   mpv: {
     model: "7-seater MPV, Mercedes V-Class or similar",
     description: "Room for up to 6 passengers and their luggage. Ideal for families and teams.",
-    photo: unsplash("photo-1765461734605-34657fa04db2"),
-    photoAlt: "Black Mercedes people carrier with headlights on",
-    crop: "",
-    credit: "William G on Unsplash",
+    photo: "/fleet/mpv",
+    photoAlt: "Black Mercedes people carrier",
   },
 } as const;
 
-/**
- * Image URL from Unsplash's CDN at a given size (it resizes, crops and picks the format).
- * `crop` holds optional focal-point parameters that frame the car.
- */
-export function fleetPhoto(photo: { photo: string; crop: string }, width: number, height: number) {
-  return `${photo.photo}?auto=format&fit=crop&w=${width}&h=${height}&q=70${photo.crop}`;
+/** Cut-out fleet image at 600 or 1200 px wide. */
+export function fleetPhoto(photo: { photo: string }, width: 600 | 1200) {
+  return `${photo.photo}-${width}.webp`;
 }
 
 export const HOW_IT_WORKS = [

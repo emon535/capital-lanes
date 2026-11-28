@@ -229,14 +229,13 @@ export default function HomePage() {
                 return (
                   <li key={v} className={`carc${feat ? " feat" : ""}`}>
                     <div className="photo">
-                      {/* Unsplash serves resized images itself, so a plain img is enough here. */}
+                      {/* Pre-sized cut-out images; next/image would add nothing here. */}
                       {/* eslint-disable-next-line @next/next/no-img-element */}
                       <img
-                        src={fleetPhoto(info, 560, 360)}
-                        srcSet={`${fleetPhoto(info, 560, 360)} 1x, ${fleetPhoto(info, 1120, 720)} 2x`}
+                        src={fleetPhoto(info, 600)}
+                        srcSet={`${fleetPhoto(info, 600)} 600w, ${fleetPhoto(info, 1200)} 1200w`}
+                        sizes="(min-width: 1100px) 400px, (min-width: 640px) 45vw, 90vw"
                         alt={info.photoAlt}
-                        width={560}
-                        height={360}
                         loading="lazy"
                       />
                       {feat && <span className="tag">Most requested</span>}

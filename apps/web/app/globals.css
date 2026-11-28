@@ -1965,3 +1965,41 @@ body {
     display: none;
   }
 }
+
+/* Cut-out cars on a dark stage (client choice, 28 Nov 2026) */
+.carc .photo,
+.offer .ph {
+  background:
+    radial-gradient(60% 55% at 50% 58%, rgba(255, 255, 255, 0.1), transparent 70%),
+    linear-gradient(180deg, var(--color-k3), var(--color-k2));
+}
+.carc .photo::after {
+  display: none;
+}
+.carc .photo::before,
+.offer .ph::before {
+  /* soft floor shadow under the car */
+  content: "";
+  position: absolute;
+  left: 14%;
+  right: 14%;
+  bottom: 14%;
+  height: 10%;
+  background: radial-gradient(closest-side, rgba(0, 0, 0, 0.75), transparent);
+  pointer-events: none;
+}
+.carc .photo img,
+.offer .ph img {
+  position: relative;
+  object-fit: contain;
+  object-position: 50% 78%;
+  padding: 8% 7% 12%;
+  filter: none;
+}
+.carc:hover .photo img {
+  transform: translateX(-2%) scale(1.02);
+  filter: none;
+}
+.offer .ph img {
+  padding: 6% 5% 10%;
+}
