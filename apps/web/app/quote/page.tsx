@@ -22,6 +22,7 @@ import { JourneyFields, WhenFields } from "@/components/PlaceField";
 import { QuoteTabs } from "@/components/QuoteTabs";
 import { CONTACT, VEHICLES, fleetPhoto } from "@/content/site";
 import { askEnabled } from "@/lib/ask";
+import { bookingEnabled } from "@/lib/booking/mail";
 import { quoteForJourney, type ClassQuote } from "@/lib/journey-quote";
 
 export const metadata: Metadata = {
@@ -93,6 +94,13 @@ export default async function QuotePage({ searchParams }: { searchParams: SP }) 
   // A chosen class that is too small for the group is dropped, and we say so.
   const carTooSmall = car && !fitting.includes(car);
   const firstQuote = offers[0]?.[1];
+  const canBook = bookingEnabled();
+  const bookHref = (v: VehicleClass) =>
+    `/book?${new URLSearchParams(
+      Object.entries({ from, fromId, to, toId, s: session, date, time, pax: String(pax), car: v, bags, note }).filter(
+        (e): e is [string, string] => !!e[1],
+      ),
+    )}`;
 
   return (
     <>
@@ -139,7 +147,7 @@ export default async function QuotePage({ searchParams }: { searchParams: SP }) 
                     <div>
                       <b>{FIRST_RIDE_DISCOUNT_PERCENT}% off your first ride</b>
                       <p>
-                        New to Capital Lane? Say it is your first journey when you book and we take{" "}
+                        New to Capital Lane? {canBook ? "Tick first ride" : "Say it is your first journey"} when you book and we take{" "}
                         {FIRST_RIDE_DISCOUNT_PERCENT}% off. One first ride per customer and phone number.
                       </p>
                     </div>
@@ -166,8 +174,8 @@ export default async function QuotePage({ searchParams }: { searchParams: SP }) 
                 <p className="eyebrow">Choose your car</p>
                 {FIRST_RIDE_DISCOUNT_PERCENT > 0 && (
                   <p className="first-ride">
-                    <Gift size={16} /> New customers: {FIRST_RIDE_DISCOUNT_PERCENT}% off your first ride, just ask when you
-                    book
+                    <Gift size={16} /> New customers: {FIRST_RIDE_DISCOUNT_PERCENT}% off your first ride
+                    {canBook ? " when you book online" : ", just ask when you book"}
                   </p>
                 )}
                 {carTooSmall && (
@@ -215,6 +223,11 @@ export default async function QuotePage({ searchParams }: { searchParams: SP }) 
                             </p>
                           )}
                           <p className="lbl">All-in, one way</p>
+                          {canBook && (
+                            <Link href={bookHref(v)} className="btn btn-gold book-btn">
+                              Book <Arrow />
+                            </Link>
+                          )}
                         </div>
                       </li>
                     );
@@ -237,7 +250,7 @@ export default async function QuotePage({ searchParams }: { searchParams: SP }) 
                 </ul>
                 <div className="book-now">
                   <p>
-                    Online booking is coming soon. To book, <a href={CONTACT.phoneHref}>call {CONTACT.phoneDisplay}</a> or{" "}
+                    {canBook ? "Prefer to talk? " : "Online booking is coming soon. "}To book, <a href={CONTACT.phoneHref}>call {CONTACT.phoneDisplay}</a> or{" "}
                     <a href={CONTACT.whatsappHref} target="_blank" rel="noopener noreferrer">
                       message us on WhatsApp
                     </a>{" "}
