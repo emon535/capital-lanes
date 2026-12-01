@@ -2,11 +2,17 @@
   "name": "capitallanes",
   "private": true,
   "packageManager": "pnpm@10.28.0",
-  "engines": { "node": ">=22" },
+  "engines": {
+    "node": ">=22"
+  },
   "scripts": {
     "dev": "pnpm --filter @capitallanes/web dev",
+    "dev:api": "pnpm --filter @capitallanes/api dev",
     "build": "pnpm --filter @capitallanes/web build",
+    "build:api": "pnpm --filter @capitallanes/api build",
     "start": "pnpm --filter @capitallanes/web start",
+    "db:generate": "pnpm --filter @capitallanes/db generate",
+    "db:migrate": "pnpm --filter @capitallanes/api migrate",
     "test": "pnpm -r test",
     "typecheck": "pnpm -r typecheck",
     "check:wording": "node scripts/check-wording.mjs"

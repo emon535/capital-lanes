@@ -11,6 +11,7 @@
   "dependencies": {
     "@anthropic-ai/sdk": "^1.12.0",
     "@capitallanes/booking": "workspace:*",
+    "@capitallanes/maps": "workspace:*",
     "@capitallanes/pricing": "workspace:*",
     "next": "16.4.6",
     "nodemailer": "^10.5.0",

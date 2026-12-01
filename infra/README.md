@@ -38,3 +38,38 @@ Local development keeps using `apps/web/.env.local`, which is gitignored.
 - Restart: `systemctl restart capitallanes-web`
 - Change a key: edit `/etc/capitallanes/web.env`, then restart.
 - Roll back by hand: `ln -sfn /var/www/capitallanes/releases/<older> /var/www/capitallanes/current && systemctl restart capitallanes-web`
+
+## Booking database and API
+
+The booking API (`apps/api`, Fastify on `127.0.0.1:4000`) stores bookings in PostgreSQL 16 on the
+same server. It ships in the same release tarball as the website.
+
+One-time, as root (from a checkout of this repo on the server):
+
+```bash
+git clone https://github.com/emon535/capital-lanes.git /root/capital-lanes
+bash /root/capital-lanes/infra/setup-database.sh
+```
+
+That installs Postgres (localhost only, tuned for 2 GB), creates the database with a random
+password, writes `/etc/capitallanes/api.env` (database URL, API tokens, empty Worldpay settings),
+adds `API_URL` + `API_SERVICE_TOKEN` to `web.env`, installs `capitallanes-api.service`, the new
+`deploy.sh` (migrations, then restart web + api) and a nightly `pg_dump` to
+`/var/backups/capitallanes` (14 days). The next deploy migrates the database and starts the API.
+
+| Secret | Where |
+|---|---|
+| Database password, API tokens, Worldpay keys | `/etc/capitallanes/api.env` (root + site only) |
+| `API_URL`, `API_SERVICE_TOKEN` for the website | `/etc/capitallanes/web.env` |
+
+Until `setup-database.sh` has run, deploys work as before and the website keeps its email-only
+booking flow. If the API is down, the website falls back to it too, saving a JSONL copy
+(`BOOKINGS_FILE`); load those later with
+`node --env-file=/etc/capitallanes/api.env /var/www/capitallanes/current/apps/api/dist/import.mjs <file>`.
+
+Everyday:
+
+- API logs: `journalctl -u capitallanes-api -f`
+- Database shell: `sudo -u postgres psql capitallanes`
+- Backups: `ls /var/backups/capitallanes`; restore with `pg_restore -d capitallanes --clean <file>`
+- Admin API: `curl -H "Authorization: Bearer $API_ADMIN_TOKEN" http://127.0.0.1:4000/v1/admin/bookings`

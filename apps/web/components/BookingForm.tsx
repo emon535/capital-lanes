@@ -28,11 +28,13 @@ interface Props {
   minDate: string;
   phoneDisplay: string;
   phoneHref: string;
+  /** Random id made when the page renders. Sent as the API's Idempotency-Key, so a double submit books once. */
+  submissionId: string;
 }
 
 const initial: BookingState = { status: "idle" };
 
-export function BookingForm({ journey, quotedPence: quoted0, discountPercent, minDate, phoneDisplay, phoneHref }: Props) {
+export function BookingForm({ journey, quotedPence: quoted0, discountPercent, minDate, phoneDisplay, phoneHref, submissionId }: Props) {
   const [state, action, pending] = useActionState(submitBooking, initial);
   const v = state.status === "error" ? state.values : {};
   const errs = (state.status === "error" && state.fieldErrors) || {};
@@ -62,6 +64,12 @@ export function BookingForm({ journey, quotedPence: quoted0, discountPercent, mi
           ) : null}
           . Once confirmed, we email you a secure Worldpay link to pay {formatPence(state.finalPence)} in full.
         </p>
+        {state.firstRideRefused && (
+          <p className="note">
+            We found an earlier booking with your email or phone number, so the first-ride discount does not apply to this
+            one.
+          </p>
+        )}
         {!state.customerEmailSent && (
           <p className="note">
             We could not email your copy just now, so please note your booking ID. Questions? Call{" "}
@@ -96,6 +104,7 @@ export function BookingForm({ journey, quotedPence: quoted0, discountPercent, mi
       <input type="hidden" name="pax" value={journey.pax} />
       <input type="hidden" name="car" value={journey.car} />
       <input type="hidden" name="shownPence" value={quotedPence} />
+      <input type="hidden" name="submissionId" value={submissionId} />
       {/* Honeypot for bots. Hidden from people and screen readers. */}
       <div className="hp" aria-hidden="true">
         <label htmlFor="bk-website">Website</label>

@@ -95,9 +95,11 @@ function bookingRows(b: BookingRecord, audience: "business" | "customer"): Row[]
 export function businessEmail(b: BookingRecord) {
   const when = formatLondonDateTime(new Date(b.journey.pickupAt));
   const rows = bookingRows(b, "business");
-  const firstRide = b.price.firstRideClaimed
-    ? `The customer says this is their first ride, so the ${FIRST_RIDE_DISCOUNT_PERCENT}% first-ride price is shown. Please check before confirming.`
-    : "Not a first ride, so no discount.";
+  const firstRide = !b.price.firstRideClaimed
+    ? "Not a first ride, so no discount."
+    : b.price.firstRideApplied === false
+      ? "The customer ticked first ride, but an earlier booking has the same email or phone, so the full price applies."
+      : `The customer says this is their first ride, so the ${FIRST_RIDE_DISCOUNT_PERCENT}% first-ride price is shown. Please check before confirming.`;
   const todo =
     "To do: call or email the customer to confirm, then send a Worldpay payment link for the final price. Reply to this email to write to the customer.";
   return {

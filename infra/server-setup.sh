@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # One-time setup of a fresh Ubuntu 24.04 VPS for the Capital Lane website.
-# Run as root:   bash server-setup.sh "<deploy public key>"
+# Run as root from a checkout of the repo (needs deploy.sh beside it):
+#   bash infra/server-setup.sh "<deploy public key>"
+# Then, for the booking database and API: bash infra/setup-database.sh
 # Safe to run again; it only fills in what is missing.
 #
 # What it does:
@@ -85,37 +87,8 @@ chown root:deploy "$ENV_DIR/web.env"
 chmod 640 "$ENV_DIR/web.env"
 
 echo "==> deploy.sh"
-cat > "$APP_DIR/deploy.sh" <<'EOF'
-#!/usr/bin/env bash
-# Called by GitHub Actions: unpacks a new version, switches to it, keeps the last 5.
-set -euo pipefail
-RELEASE="$1"
-APP_DIR=/var/www/capitallanes
-TGZ="/tmp/site-$RELEASE.tgz"
-DEST="$APP_DIR/releases/$RELEASE"
-mkdir -p "$DEST"
-tar -xzf "$TGZ" -C "$DEST"
-rm -f "$TGZ"
-PREVIOUS="$(readlink -f "$APP_DIR/current" || true)"
-ln -sfn "$DEST" "$APP_DIR/current.new" && mv -Tf "$APP_DIR/current.new" "$APP_DIR/current"
-sudo /usr/bin/systemctl restart capitallanes-web
-for i in $(seq 1 30); do
-  if curl -fsS -o /dev/null http://127.0.0.1:3000/; then
-    echo "Live: $RELEASE"
-    ls -1dt "$APP_DIR"/releases/* | tail -n +6 | xargs -r rm -rf
-    exit 0
-  fi
-  sleep 1
-done
-echo "New version did not start; rolling back." >&2
-if [ -n "$PREVIOUS" ] && [ -d "$PREVIOUS" ]; then
-  ln -sfn "$PREVIOUS" "$APP_DIR/current.new" && mv -Tf "$APP_DIR/current.new" "$APP_DIR/current"
-  sudo /usr/bin/systemctl restart capitallanes-web
-fi
-exit 1
-EOF
-chown deploy:deploy "$APP_DIR/deploy.sh"
-chmod 755 "$APP_DIR/deploy.sh"
+HERE="$(cd "$(dirname "$0")" && pwd)"
+install -m 755 -o deploy -g deploy "$HERE/deploy.sh" "$APP_DIR/deploy.sh"
 
 echo "==> systemd service"
 cat > "/etc/systemd/system/$SERVICE.service" <<EOF

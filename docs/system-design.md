@@ -61,12 +61,12 @@ Not needed for v1. Reserve a Python service for later analytics or pricing exper
 | Styling | Tailwind CSS + small component library (shadcn/ui style) | Design tokens in `packages/ui` |
 | Forms/validation | React Hook Form + Zod | Zod schemas shared by web, API and driver app |
 | API | Fastify + TypeScript, Zod type provider, OpenAPI generated | `/v1/...` |
-| ORM | Prisma (or Drizzle) | Migrations in `packages/db` |
+| ORM | Drizzle (chosen Dec 2026) | Schema + SQL migrations in `packages/db` |
 | Database | PostgreSQL 16 | PostGIS optional for zone polygons; plain lat/lng is fine at first |
 | Jobs | pg-boss (Postgres-backed queue) | Avoids running Redis on 2 GB |
 | Realtime | Socket.IO (or ws) on the API | Driver location → tracking page |
 | Auth | Admin/driver: email + password + TOTP 2FA, httpOnly session cookies (admin), JWT access + refresh (driver app). Customers: magic link | Argon2id for passwords |
-| Payments | Stripe Payment Intents + Payment Element, Apple Pay/Google Pay | Webhooks verified |
+| Payments | Worldpay Access Hosted Payment Pages (chosen Nov 2026), Apple Pay/Google Pay | Webhooks stored once by event id |
 | Maps | Google Places Autocomplete (New) + Routes API | Session tokens; cache distances |
 | Flights | AeroDataBox (RapidAPI) or FlightAware AeroAPI | Poll via worker |
 | Email | Resend or Postmark + React Email templates | |
