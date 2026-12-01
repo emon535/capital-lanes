@@ -75,6 +75,17 @@ fi
 chown root:deploy "$ENV_DIR/api.env"
 chmod 640 "$ENV_DIR/api.env"
 
+# The API re-prices every booking itself, so it needs the same Google key as the website.
+# Copy it across (never printed) when api.env has none yet. Safe to re-run.
+MAPS_KEY="$(grep '^GOOGLE_MAPS_API_KEY=' "$ENV_DIR/web.env" 2>/dev/null | cut -d= -f2- || true)"
+if [ -n "$MAPS_KEY" ] && ! grep -q '^GOOGLE_MAPS_API_KEY=.' "$ENV_DIR/api.env"; then
+  sed -i '/^GOOGLE_MAPS_API_KEY=/d' "$ENV_DIR/api.env"
+  printf '# Google Places + Routes (same key as web.env), used to price bookings.\nGOOGLE_MAPS_API_KEY=%s\n' "$MAPS_KEY" >> "$ENV_DIR/api.env"
+  echo "    copied GOOGLE_MAPS_API_KEY from web.env"
+elif ! grep -q '^GOOGLE_MAPS_API_KEY=.' "$ENV_DIR/api.env"; then
+  echo "    WARNING: no GOOGLE_MAPS_API_KEY in web.env or api.env; online bookings will be refused as unpriceable"
+fi
+
 echo "==> Point the website at the API"
 SERVICE_TOKEN="$(grep '^API_SERVICE_TOKEN=' "$ENV_DIR/api.env" | cut -d= -f2-)"
 grep -q '^API_URL=' "$ENV_DIR/web.env" || printf '\n# Booking API (setup-database.sh)\nAPI_URL=http://127.0.0.1:4000\n' >> "$ENV_DIR/web.env"

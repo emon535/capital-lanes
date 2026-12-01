@@ -1,5 +1,5 @@
 import { createDb } from "@capitallanes/db";
-import { quoteForJourney } from "@capitallanes/maps";
+import { mapsEnabled, quoteForJourney } from "@capitallanes/maps";
 import { buildApp } from "./app";
 import { loadConfig } from "./config";
 import { stubProvider } from "./payments/provider";
@@ -10,6 +10,7 @@ const { db, close } = createDb(config.databaseUrl, { max: 8, appName: "capitalla
 const payments = config.worldpay ? worldpayProvider(config.worldpay) : stubProvider;
 const app = buildApp({ db, config, quote: quoteForJourney, payments });
 
+if (!mapsEnabled()) app.log.warn("GOOGLE_MAPS_API_KEY is not set: every booking will be refused as UNPRICEABLE");
 app.log.info(`payments: ${payments.name}${config.worldpay ? ` (${config.worldpay.baseUrl})` : " (no Worldpay credentials)"}`);
 
 const shutdown = async (signal: string) => {
