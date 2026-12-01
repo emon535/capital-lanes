@@ -86,5 +86,5 @@ node --env-file=/etc/capitallanes/api.env dist/admin-user.mjs create you@example
 ```
 
 It prints a generated password once (or pipe your own in with `--stdin`). Other commands:
-`password <email>` (new password, signs them out everywhere), `disable <email>`, `enable <email>`,
+`password <email>` (new password, signs them out everywhere), `disable <email>`, `enable <email>`, `delete <email>`,
 `list`. Failed sign-ins are logged by the API (`journalctl -u capitallanes-api | grep "login failed"`).
