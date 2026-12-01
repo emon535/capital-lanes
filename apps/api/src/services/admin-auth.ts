@@ -149,7 +149,11 @@ export async function logout(db: Db, token: string, now = new Date()) {
 
 // ---- user management (CLI) ------------------------------------------------------------------
 
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
 export async function createAdminUser(db: Db, u: { email: string; name: string; password: string; role?: "owner" | "staff" }) {
+  if (!EMAIL_RE.test(u.email.trim())) throw new Error(`"${u.email}" is not an email address`);
+  if (u.name.trim().length < 2) throw new Error("Give a name (at least 2 characters)");
   if (u.password.length < MIN_PASSWORD_LENGTH) throw new Error(`Password must be at least ${MIN_PASSWORD_LENGTH} characters`);
   const [row] = await db
     .insert(adminUsers)
@@ -195,4 +199,10 @@ export async function listAdminUsers(db: Db, now = new Date()) {
     })
     .from(adminUsers)
     .orderBy(adminUsers.email);
+}
+
+/** Removes a login and its sessions. Booking history keeps the email as plain text. */
+export async function deleteAdminUser(db: Db, email: string) {
+  const rows = await db.delete(adminUsers).where(eq(adminUsers.email, email.trim().toLowerCase())).returning({ id: adminUsers.id });
+  return rows.length > 0;
 }
