@@ -24,15 +24,28 @@ in `apps/web/.env.local`.
 | `GET /v1/vehicle-classes` | none | Car classes and capacities |
 | `POST /v1/quotes` | service | Journey -> price per class (not stored) |
 | `POST /v1/bookings` | service | Create a booking request. `Idempotency-Key` header replays instead of double booking. Errors: 400 `VALIDATION`, 422 `TOO_SOON` / `INVALID_TIME` / `UNPRICEABLE` / `PRICE_CHANGED` |
-| `GET /v1/admin/bookings?status=&from=&to=&q=&limit=&offset=` | admin | List / search |
+| `POST /v1/admin/auth/login` | service | `{ email, password, ip?, userAgent? }` -> `{ token, expiresAt, user }`. 401 `INVALID_LOGIN`, 423 `LOCKED`, 429 `RATE_LIMITED` |
+| `POST /v1/admin/auth/logout` | admin | Revokes the session |
+| `GET /v1/admin/me` | admin | The signed-in user (null for the static admin token) |
+| `GET /v1/admin/summary` | admin | Dashboard home: counts + queues (to confirm, unassigned, today, to close, awaiting payment) + recent activity |
+| `GET /v1/admin/bookings?status=&from=&to=&q=&payment=&sort=&limit=&offset=` | admin | List / search. `payment=unpaid\|paid`, `sort=pickup\|-pickup\|-created` |
 | `GET /v1/admin/bookings/:ref` | admin | Booking + events + payments + `allowedNext` |
-| `POST /v1/admin/bookings/:ref/status` | admin | `{ to, note?, rowVersion?, by? }` along the state machine (409 if not allowed or stale) |
+| `POST /v1/admin/bookings/:ref/status` | admin | `{ to, note?, rowVersion?, by?, driver? }` along the state machine (409 if not allowed or stale). `to: "assigned"` needs `driver: { name, phone?, vehicleReg? }` |
 | `POST /v1/admin/bookings/:ref/notes` | admin | `{ text, by? }` |
 | `POST /v1/admin/bookings/:ref/payment-link` | admin | Worldpay payment page for the final price (stub without credentials) |
 | `POST /v1/webhooks/worldpay?token=` | token in URL | Worldpay payment events, stored once by `eventId` |
 
-Auth is `Authorization: Bearer <token>`: `API_SERVICE_TOKEN` (website) or `API_ADMIN_TOKEN` (staff,
-until the dashboard has logins). Errors are `{ error: { code, message, details? } }`.
+Auth is `Authorization: Bearer <token>`: `API_SERVICE_TOKEN` (website), a dashboard session token
+(`cls_...`, from login), or `API_ADMIN_TOKEN` (scripts; optional). Errors are `{ error: { code, message, details? } }`.
+
+### Dashboard logins
+
+Staff accounts live in `admin_users` (scrypt N=2^15 password hashes); sessions in `admin_sessions`
+(only the SHA-256 of the token is stored). Sessions end after 12 h, or 2 h without a request.
+5 wrong passwords lock an account for 15 minutes; 10 failures from one IP in 15 minutes block that
+IP. With a session the audit trail records `admin:<email>`; `by` is only used with the static token.
+There is no sign-up page: accounts are made on the server with `dist/admin-user.mjs`
+(see infra/README.md).
 
 ## Booking lifecycle (packages/booking/src/state.ts)
 

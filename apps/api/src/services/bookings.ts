@@ -1,4 +1,4 @@
-import { and, desc, eq, gte, ilike, inArray, lt, ne, or, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gte, ilike, inArray, lt, ne, or, sql } from "drizzle-orm";
 import {
   bookingPrice,
   canTransition,
@@ -11,7 +11,7 @@ import {
   type CreateBooking,
   type PrepareError,
 } from "@capitallanes/booking";
-import { bookingEvents, bookings, customers, payments, quotes, type Db } from "@capitallanes/db";
+import { bookingEvents, bookings, customers, payments, quotes, type BookingRow, type Db, type PaymentRow } from "@capitallanes/db";
 import type { JourneyInput, JourneyQuote } from "@capitallanes/maps";
 import { rowToRecord } from "./records";
 
@@ -160,6 +160,8 @@ export interface ListFilter {
   to?: Date;
   /** Reference, name, email or phone fragment. */
   q?: string;
+  payment?: "unpaid" | "paid";
+  sort?: "pickup" | "-pickup" | "-created";
   limit: number;
   offset: number;
 }
@@ -175,14 +177,56 @@ export async function listBookings(db: Db, f: ListFilter) {
       or(ilike(bookings.reference, like), ilike(bookings.leadName, like), ilike(bookings.leadEmail, like), ilike(bookings.leadPhone, like)),
     );
   }
+  if (f.payment) {
+    const paid = sql`exists (select 1 from ${payments} p where p.booking_id = ${bookings.id} and p.status in ('authorised','captured'))`;
+    where.push(f.payment === "paid" ? paid : and(inArray(bookings.status, ["confirmed", "assigned"]), sql`not ${paid}`)!);
+  }
+  const sort = f.sort ?? (f.from || f.status ? "pickup" : "-created");
   const rows = await db
     .select()
     .from(bookings)
     .where(where.length ? and(...where) : undefined)
-    .orderBy(f.from || f.status ? bookings.pickupAt : desc(bookings.createdAt))
+    .orderBy(sort === "pickup" ? asc(bookings.pickupAt) : sort === "-pickup" ? desc(bookings.pickupAt) : desc(bookings.createdAt), desc(bookings.id))
     .limit(f.limit)
     .offset(f.offset);
-  return rows.map((r) => ({ id: r.id, rowVersion: r.rowVersion, ...rowToRecord(r) }));
+  const latest = await latestPayments(db, rows.map((r) => r.id));
+  return rows.map((r) => adminItem(r, latest.get(r.id)));
+}
+
+/** Driver details recorded when a booking is assigned (free text until the driver app exists). */
+export interface Assignment {
+  name: string;
+  phone?: string;
+  vehicleReg?: string;
+  assignedAt: string;
+  by: string;
+}
+
+export const assignmentOf = (r: BookingRow): Assignment | null =>
+  ((r.extra ?? {}) as { driver?: Assignment }).driver ?? null;
+
+/** A booking as the dashboard lists it: the shared record plus admin-only fields. */
+export function adminItem(r: BookingRow, latestPayment?: PaymentRow) {
+  return {
+    id: r.id,
+    rowVersion: r.rowVersion,
+    updatedAt: r.updatedAt.toISOString(),
+    driver: assignmentOf(r),
+    ...rowToRecord(r, latestPayment),
+  };
+}
+
+/** Most recent payment attempt per booking. */
+export async function latestPayments(db: Db, bookingIds: string[]) {
+  const out = new Map<string, PaymentRow>();
+  if (!bookingIds.length) return out;
+  const rows = await db
+    .selectDistinctOn([payments.bookingId])
+    .from(payments)
+    .where(inArray(payments.bookingId, bookingIds))
+    .orderBy(payments.bookingId, desc(payments.createdAt));
+  for (const p of rows) out.set(p.bookingId, p);
+  return out;
 }
 
 export async function getBooking(db: Db, reference: string) {
@@ -192,11 +236,26 @@ export async function getBooking(db: Db, reference: string) {
     db.select().from(bookingEvents).where(eq(bookingEvents.bookingId, row.id)).orderBy(bookingEvents.at, bookingEvents.id),
     db.select().from(payments).where(eq(payments.bookingId, row.id)).orderBy(desc(payments.createdAt)),
   ]);
+  const [customer, history] = await Promise.all([
+    db.query.customers.findFirst({ where: eq(customers.id, row.customerId) }),
+    db
+      .select({ reference: bookings.reference, status: bookings.status, pickupAt: bookings.pickupAt, finalPence: bookings.finalPence })
+      .from(bookings)
+      .where(and(eq(bookings.customerId, row.customerId), ne(bookings.id, row.id)))
+      .orderBy(desc(bookings.pickupAt))
+      .limit(20),
+  ]);
   return {
     id: row.id,
     rowVersion: row.rowVersion,
+    updatedAt: row.updatedAt.toISOString(),
     customerId: row.customerId,
     quoteId: row.quoteId,
+    driver: assignmentOf(row),
+    customer: customer
+      ? { id: customer.id, name: customer.name, email: customer.email, phone: customer.phone, company: customer.company, notes: customer.notes, since: customer.createdAt.toISOString() }
+      : null,
+    otherBookings: history.map((h) => ({ ...h, pickupAt: h.pickupAt.toISOString() })),
     booking: rowToRecord(row, pays[0]),
     events: events.map(({ bookingId: _b, ...e }) => e),
     payments: pays.map(({ lastEvent: _l, ...p }) => p),
@@ -213,7 +272,7 @@ export async function transitionBooking(
   reference: string,
   to: BookingStatus,
   actor: Actor,
-  opts: { actorLabel?: string; note?: string; rowVersion?: number } = {},
+  opts: { actorLabel?: string; note?: string; rowVersion?: number; driver?: Omit<Assignment, "assignedAt" | "by"> } = {},
 ): Promise<TransitionResult> {
   return db.transaction(async (tx) => {
     const [row] = await tx.select().from(bookings).where(eq(bookings.reference, reference)).for("update");
@@ -221,9 +280,20 @@ export async function transitionBooking(
     const from = row.status as BookingStatus;
     if (opts.rowVersion !== undefined && opts.rowVersion !== row.rowVersion) return { ok: false, code: "CONFLICT", from };
     if (!canTransition(from, to, actor)) return { ok: false, code: "NOT_ALLOWED", from };
+    const by = opts.actorLabel ?? actor;
+    // Assigning records who drives; leaving `assigned` (unassign, cancel) keeps the last driver
+    // in the audit trail only. Re-assigning with a new driver replaces it.
+    const extra = { ...((row.extra ?? {}) as Record<string, unknown>) };
+    let driver: Assignment | undefined;
+    if (to === "assigned" && opts.driver) {
+      driver = { ...opts.driver, assignedAt: new Date().toISOString(), by };
+      extra.driver = driver;
+    } else if (to === "confirmed" || to === "requested") {
+      delete extra.driver;
+    }
     const [updated] = await tx
       .update(bookings)
-      .set({ status: to, rowVersion: sql`${bookings.rowVersion} + 1` })
+      .set({ status: to, extra, rowVersion: sql`${bookings.rowVersion} + 1` })
       .where(eq(bookings.id, row.id))
       .returning({ rowVersion: bookings.rowVersion });
     await tx.insert(bookingEvents).values({
@@ -231,8 +301,8 @@ export async function transitionBooking(
       type: "status_changed",
       fromStatus: from,
       toStatus: to,
-      actor: opts.actorLabel ?? actor,
-      data: opts.note ? { note: opts.note } : null,
+      actor: by,
+      data: opts.note || driver ? { ...(opts.note ? { note: opts.note } : {}), ...(driver ? { driver } : {}) } : null,
     });
     return { ok: true, from, to, rowVersion: updated!.rowVersion };
   });

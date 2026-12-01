@@ -61,7 +61,7 @@ if [ ! -f "$ENV_DIR/api.env" ]; then
 DATABASE_URL=postgres://$DB:$DB_PASS@127.0.0.1:5432/$DB
 # The website's key for the API (also in web.env as API_SERVICE_TOKEN).
 API_SERVICE_TOKEN=$(openssl rand -hex 32)
-# Staff key for /v1/admin/* until the dashboard has logins. Keep it in a password manager.
+# Key for scripts calling /v1/admin/* directly (people use dashboard logins). Keep it in a password manager.
 API_ADMIN_TOKEN=$(openssl rand -hex 32)
 # Worldpay (Access, Hosted Payment Pages). Empty = payment links are recorded but not created.
 WORLDPAY_BASE_URL=https://try.access.worldpay.com
@@ -161,3 +161,6 @@ echo "  1. Merge the booking-platform PR (or re-run the deploy workflow). The de
 echo "     database and starts capitallanes-api; check: curl -s http://127.0.0.1:4000/v1/health"
 echo "  2. systemctl restart capitallanes-web is done by the deploy; bookings then go to the database."
 echo "  3. Admin token for /v1/admin/*: grep API_ADMIN_TOKEN $ENV_DIR/api.env"
+echo "  4. Dashboard login (after the deploy): cd /var/www/capitallanes/current/apps/api &&"
+echo "     node --env-file=$ENV_DIR/api.env dist/admin-user.mjs create you@example.com \"Your Name\" --owner"
+echo "     then sign in at https://capitallanes.co.uk/admin"

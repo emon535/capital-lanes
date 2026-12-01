@@ -3,7 +3,7 @@
 import { useActionState, useState } from "react";
 import { PAYMENT_LABELS } from "@capitallanes/booking";
 import { firstRidePrice, formatPence } from "@capitallanes/pricing";
-import { submitBooking, type BookingState } from "@/app/book/actions";
+import { submitBooking, type BookingState } from "@/app/(site)/book/actions";
 import { Arrow, Calendar, Card, Check, Clock, Gift, Person, Phone } from "@/components/home/Icons";
 
 export interface BookingJourney {
