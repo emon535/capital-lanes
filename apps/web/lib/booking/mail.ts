@@ -3,6 +3,7 @@ import "server-only";
 import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import nodemailer, { type Transporter } from "nodemailer";
+import { apiEnabled } from "./api";
 
 // Transactional email, in this order of preference:
 //  1. SMTP (SMTP_HOST set): our own mailbox, e.g. bookings@capitallanes.co.uk on
@@ -81,7 +82,12 @@ export const mailConfig = () => ({
 });
 
 /** Online booking is on when emails can go out and someone will receive them. */
+/**
+ * Online booking is open when bookings have somewhere safe to go: the database (API configured;
+ * staff see them in /admin even if email isn't set up) or an email sender + business inbox.
+ */
 export function bookingEnabled() {
+  if (apiEnabled()) return true;
   const c = mailConfig();
   return c.transport === "outbox" || (c.transport !== null && c.businessTo.length > 0);
 }
