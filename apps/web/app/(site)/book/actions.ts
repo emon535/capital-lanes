@@ -11,7 +11,7 @@ import {
 import { CONTACT } from "@/content/site";
 import { businessEmail, customerEmail } from "@/lib/booking/emails";
 import { apiEnabled, createBookingViaApi } from "@/lib/booking/api";
-import { bookingLimited } from "@/lib/booking/limit";
+import { bookingLimited, recordBooking } from "@/lib/booking/limit";
 import { bookingEnabled, mailConfig, sendEmail } from "@/lib/booking/mail";
 import { saveBooking } from "@/lib/booking/store";
 import { quoteForJourney } from "@/lib/journey-quote";
@@ -133,6 +133,7 @@ export async function submitBooking(_prev: BookingState, fd: FormData): Promise<
     const file = await saveBooking(record);
     stored = { saved: file.saved, where: file.configured ? "file" : "none" };
   }
+  recordBooking(ip);
 
   const cfg = mailConfig();
   const biz = businessEmail(record);

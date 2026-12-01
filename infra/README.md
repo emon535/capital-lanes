@@ -52,7 +52,7 @@ bash /root/capital-lanes/infra/setup-database.sh
 ```
 
 That installs Postgres (localhost only, tuned for 2 GB), creates the database with a random
-password, writes `/etc/capitallanes/api.env` (database URL, API tokens, empty Worldpay settings),
+password, writes `/etc/capitallanes/api.env` (database URL, API tokens, empty Worldpay settings, and the Google Maps key copied from `web.env`, which the API needs to price bookings),
 adds `API_URL` + `API_SERVICE_TOKEN` to `web.env`, installs `capitallanes-api.service`, the new
 `deploy.sh` (migrations, then restart web + api) and a nightly `pg_dump` to
 `/var/backups/capitallanes` (14 days). The next deploy migrates the database and starts the API.
