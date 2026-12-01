@@ -12,6 +12,7 @@ export interface NavItem {
 function isCurrent(href: string, path: string, search: URLSearchParams) {
   const [p, q] = href.split("?");
   if (p === "/admin") return path === "/admin";
+  if (p === "/admin/drivers") return path.startsWith("/admin/drivers");
   if (path !== p && !(p === "/admin/bookings" && path.startsWith("/admin/bookings/") && !q)) return false;
   const want = new URLSearchParams(q ?? "");
   const view = search.get("view") ?? "";

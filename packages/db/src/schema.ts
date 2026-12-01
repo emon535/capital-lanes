@@ -3,6 +3,7 @@ import {
   bigserial,
   boolean,
   check,
+  date,
   index,
   integer,
   jsonb,
@@ -96,6 +97,36 @@ export const quotes = pgTable(
   (t) => [index("quotes_created_idx").on(t.createdAt)],
 );
 
+/**
+ * Chauffeurs. Phase 1: profiles staff keep in the dashboard (no driver logins yet). Licence
+ * dates drive the expiry warnings; a driver with an expired licence can't be assigned.
+ */
+export const drivers = pgTable(
+  "drivers",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    name: text("name").notNull(),
+    /** E.164 */
+    phone: text("phone").notNull(),
+    email: text("email"),
+    /** TfL private hire driver licence */
+    phvLicenceNumber: text("phv_licence_number"),
+    phvLicenceExpires: date("phv_licence_expires", { mode: "string" }),
+    drivingLicenceExpires: date("driving_licence_expires", { mode: "string" }),
+    vehicleReg: text("vehicle_reg"),
+    /** "Mercedes E-Class, black" */
+    vehicleDescription: text("vehicle_description"),
+    /** The car class this driver's car normally covers. */
+    vehicleClass: text("vehicle_class").references(() => vehicleClasses.code, { onUpdate: "cascade" }),
+    /** TfL private hire vehicle licence for the car */
+    vehicleLicenceExpires: date("vehicle_licence_expires", { mode: "string" }),
+    notes: text("notes"),
+    active: boolean("active").notNull().default(true),
+    ...timestamps,
+  },
+  (t) => [index("drivers_active_name_idx").on(t.active, t.name), uniqueIndex("drivers_phone_key").on(t.phone)],
+);
+
 export const bookings = pgTable(
   "bookings",
   {
@@ -107,6 +138,8 @@ export const bookings = pgTable(
       .notNull()
       .references(() => customers.id, { onDelete: "restrict" }),
     quoteId: uuid("quote_id").references(() => quotes.id, { onDelete: "set null" }),
+    /** Who drives it (set while assigned and kept after completion). extra.driver holds the snapshot. */
+    driverId: uuid("driver_id").references(() => drivers.id, { onDelete: "set null" }),
     vehicleClass: text("vehicle_class")
       .notNull()
       .references(() => vehicleClasses.code, { onUpdate: "cascade" }),
@@ -146,6 +179,7 @@ export const bookings = pgTable(
     index("bookings_status_pickup_idx").on(t.status, t.pickupAt),
     index("bookings_pickup_idx").on(t.pickupAt),
     index("bookings_customer_idx").on(t.customerId),
+    index("bookings_driver_pickup_idx").on(t.driverId, t.pickupAt),
     index("bookings_lead_phone_idx").on(t.leadPhone),
     check("bookings_passengers_range", sql`${t.passengers} between 1 and 16`),
     check("bookings_money_sane", sql`${t.quotedPence} > 0 and ${t.finalPence} >= 0 and ${t.discountPence} >= 0`),
@@ -259,6 +293,7 @@ export const adminSessions = pgTable(
   (t) => [index("admin_sessions_user_idx").on(t.userId), index("admin_sessions_expires_idx").on(t.expiresAt)],
 );
 
+export type DriverRow = typeof drivers.$inferSelect;
 export type AdminUserRow = typeof adminUsers.$inferSelect;
 
 export type BookingRow = typeof bookings.$inferSelect;

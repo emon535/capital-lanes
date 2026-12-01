@@ -30,7 +30,12 @@ in `apps/web/.env.local`.
 | `GET /v1/admin/summary` | admin | Dashboard home: counts + queues (to confirm, unassigned, today, to close, awaiting payment) + recent activity |
 | `GET /v1/admin/bookings?status=&from=&to=&q=&payment=&sort=&limit=&offset=` | admin | List / search. `payment=unpaid\|paid`, `sort=pickup\|-pickup\|-created` |
 | `GET /v1/admin/bookings/:ref` | admin | Booking + events + payments + `allowedNext` |
-| `POST /v1/admin/bookings/:ref/status` | admin | `{ to, note?, rowVersion?, by?, driver? }` along the state machine (409 if not allowed or stale). `to: "assigned"` needs `driver: { name, phone?, vehicleReg? }` |
+| `POST /v1/admin/bookings/:ref/status` | admin | `{ to, note?, rowVersion?, by?, driver? }` along the state machine (409 if not allowed or stale). `to: "assigned"` needs `driverId` (a profile) or `driver: { name, phone?, vehicleReg? }` (one-off). A profile is refused if inactive or a licence expires before the pick-up date (409 `DRIVER_INACTIVE` / `LICENCE_EXPIRED`), or if the driver has another assigned job within 2 h (409 `DRIVER_BUSY`, `details.clashes`; send `allowClash: true` to override) |
+| `POST /v1/admin/bookings/:ref/driver` | admin | Swap the driver on an assigned booking: `{ driverId \| driver, allowClash?, note?, rowVersion? }` |
+| `GET /v1/admin/drivers[?all=1]` | admin | Drivers (active only unless `all=1`) with next job, upcoming/completed counts, licence warnings |
+| `POST /v1/admin/drivers` | admin | Create a driver. 409 `PHONE_TAKEN` |
+| `GET /v1/admin/drivers/:id` | admin | Profile + licence status + upcoming and recent jobs |
+| `PATCH /v1/admin/drivers/:id` | admin | Edit any field, or `{ active: false }` to deactivate |
 | `POST /v1/admin/bookings/:ref/notes` | admin | `{ text, by? }` |
 | `POST /v1/admin/bookings/:ref/payment-link` | admin | Worldpay payment page for the final price (stub without credentials) |
 | `POST /v1/webhooks/worldpay?token=` | token in URL | Worldpay payment events, stored once by `eventId` |

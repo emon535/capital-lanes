@@ -20,6 +20,7 @@ export default async function ConsoleLayout({ children }: { children: React.Reac
     { href: "/admin/bookings?view=past", label: "Past" },
     { href: "/admin/bookings", label: "All bookings" },
   ];
+  const fleet: NavItem[] = [{ href: "/admin/drivers", label: "Drivers" }];
   return (
     <div className="adm-shell">
       <aside className="adm-side">
@@ -31,6 +32,12 @@ export default async function ConsoleLayout({ children }: { children: React.Reac
           <div className="adm-nav-label">Bookings</div>
           <Suspense>
             <Nav items={items} variant="side" />
+          </Suspense>
+          <div className="adm-nav-label" style={{ marginTop: 18 }}>
+            Fleet
+          </div>
+          <Suspense>
+            <Nav items={fleet} variant="side" />
           </Suspense>
         </nav>
         <div className="adm-user">
@@ -49,7 +56,7 @@ export default async function ConsoleLayout({ children }: { children: React.Reac
         <nav className="adm-mbar" aria-label="Dashboard">
           <Image src="/brand/logo-mark.png" alt="Capital Lane" width={710} height={512} />
           <Suspense>
-            <Nav items={items} variant="bar" />
+            <Nav items={[...items, ...fleet]} variant="bar" />
           </Suspense>
         </nav>
         <main className="adm-main">{children}</main>

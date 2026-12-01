@@ -195,6 +195,8 @@ export async function listBookings(db: Db, f: ListFilter) {
 
 /** Driver details recorded when a booking is assigned (free text until the driver app exists). */
 export interface Assignment {
+  /** Set when picked from the drivers list (absent for older free-text assignments). */
+  driverId?: string;
   name: string;
   phone?: string;
   vehicleReg?: string;
@@ -285,15 +287,18 @@ export async function transitionBooking(
     // in the audit trail only. Re-assigning with a new driver replaces it.
     const extra = { ...((row.extra ?? {}) as Record<string, unknown>) };
     let driver: Assignment | undefined;
+    let driverId = row.driverId;
     if (to === "assigned" && opts.driver) {
       driver = { ...opts.driver, assignedAt: new Date().toISOString(), by };
       extra.driver = driver;
+      driverId = opts.driver.driverId ?? null;
     } else if (to === "confirmed" || to === "requested") {
       delete extra.driver;
+      driverId = null;
     }
     const [updated] = await tx
       .update(bookings)
-      .set({ status: to, extra, rowVersion: sql`${bookings.rowVersion} + 1` })
+      .set({ status: to, extra, driverId, rowVersion: sql`${bookings.rowVersion} + 1` })
       .where(eq(bookings.id, row.id))
       .returning({ rowVersion: bookings.rowVersion });
     await tx.insert(bookingEvents).values({
@@ -313,4 +318,34 @@ export async function addNote(db: Db, reference: string, text: string, actor: st
   if (!row) return false;
   await db.insert(bookingEvents).values({ bookingId: row.id, type: "note", actor, data: { note: text } });
   return true;
+}
+
+/** Swap the driver on an assigned booking without leaving `assigned`. */
+export async function changeDriver(
+  db: Db,
+  reference: string,
+  driver: Omit<Assignment, "assignedAt" | "by">,
+  opts: { actorLabel: string; rowVersion?: number; note?: string },
+): Promise<TransitionResult> {
+  return db.transaction(async (tx) => {
+    const [row] = await tx.select().from(bookings).where(eq(bookings.reference, reference)).for("update");
+    if (!row) return { ok: false, code: "NOT_FOUND" };
+    const from = row.status as BookingStatus;
+    if (opts.rowVersion !== undefined && opts.rowVersion !== row.rowVersion) return { ok: false, code: "CONFLICT", from };
+    if (from !== "assigned") return { ok: false, code: "NOT_ALLOWED", from };
+    const previous = assignmentOf(row);
+    const next: Assignment = { ...driver, assignedAt: new Date().toISOString(), by: opts.actorLabel };
+    const [updated] = await tx
+      .update(bookings)
+      .set({ extra: { ...((row.extra ?? {}) as Record<string, unknown>), driver: next }, driverId: driver.driverId ?? null, rowVersion: sql`${bookings.rowVersion} + 1` })
+      .where(eq(bookings.id, row.id))
+      .returning({ rowVersion: bookings.rowVersion });
+    await tx.insert(bookingEvents).values({
+      bookingId: row.id,
+      type: "driver_changed",
+      actor: opts.actorLabel,
+      data: { driver: next, previous, ...(opts.note ? { note: opts.note } : {}) },
+    });
+    return { ok: true, from, to: from, rowVersion: updated!.rowVersion };
+  });
 }

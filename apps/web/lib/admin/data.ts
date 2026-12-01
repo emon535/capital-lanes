@@ -2,7 +2,7 @@ import "server-only";
 
 import { cache } from "react";
 import { adminApi } from "./session";
-import type { AdminBooking, AdminUser, BookingDetail, Summary } from "./types";
+import type { AdminBooking, AdminUser, BookingDetail, DriverDetail, DriverListItem, Summary } from "./types";
 
 // cache() dedupes within one render, so the layout (nav counts) and page share a request.
 export const getMe = cache(async () => (await adminApi<{ user: AdminUser | null }>("/v1/admin/me")).user);
@@ -23,3 +23,6 @@ export async function listBookings(q: {
   for (const [k, v] of Object.entries(q)) if (v !== undefined && v !== "") p.set(k, String(v));
   return (await adminApi<{ data: AdminBooking[] }>(`/v1/admin/bookings?${p}`)).data;
 }
+
+export const listDrivers = cache(async (all = false) => (await adminApi<{ data: DriverListItem[] }>(`/v1/admin/drivers${all ? "?all=1" : ""}`)).data);
+export const getDriver = cache((id: string) => adminApi<DriverDetail>(`/v1/admin/drivers/${encodeURIComponent(id)}`));
