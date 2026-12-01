@@ -4,11 +4,13 @@ import { BOOKING_STATUSES, CreateBookingSchema, nextStatuses, type BookingStatus
 import { vehicleClasses, type Db } from "@capitallanes/db";
 import { VEHICLE_CLASSES } from "@capitallanes/pricing";
 import { asc, sql } from "drizzle-orm";
-import { requireToken, sameSecret } from "./auth";
+import { requireAdmin, requireToken, sameSecret, type AdminRequest, loginLimiter } from "./auth";
 import type { Config } from "./config";
 import { sendError, sendValidation } from "./errors";
 import type { PaymentProvider } from "./payments/provider";
+import { login, logout } from "./services/admin-auth";
 import { addNote, createBooking, getBooking, listBookings, transitionBooking, type QuoteFn } from "./services/bookings";
+import { dashboardSummary } from "./services/dashboard";
 import { createPaymentLink, recordWorldpayEvent } from "./services/payments";
 
 export interface AppDeps {
@@ -30,7 +32,10 @@ export function buildApp(deps: AppDeps): FastifyInstance {
   });
 
   const service = requireToken(config.serviceToken, config.adminToken);
-  const admin = requireToken(config.adminToken);
+  const admin = requireAdmin(db, config.adminToken);
+  const limiter = loginLimiter();
+  /** Audit label: the signed-in user, or "admin[:by]" for scripts using the admin token. */
+  const actorOf = (req: unknown, by?: string) => (req as AdminRequest).admin?.actor ?? (by ? `admin:${by}` : "admin");
 
   app.setErrorHandler((err, req, reply) => {
     req.log.error({ err }, "request failed");
@@ -112,7 +117,47 @@ export function buildApp(deps: AppDeps): FastifyInstance {
     return reply.code(r.replayed ? 200 : 201).send({ id: r.id, booking: r.record });
   });
 
-  // ---- admin (admin token) ----------------------------------------------------------------------
+  // ---- admin sign-in (called by the website's server, never by a browser directly) ---------------
+
+  const LoginBody = z.object({
+    email: z.string().trim().email().max(200),
+    password: z.string().min(1).max(200),
+    /** The browser's IP and user agent, as the website saw them (for limits + session list). */
+    ip: z.string().max(64).optional(),
+    userAgent: z.string().max(300).optional(),
+  });
+
+  app.post("/v1/admin/auth/login", { preHandler: service }, async (req, reply) => {
+    const p = LoginBody.safeParse(req.body);
+    if (!p.success) return sendValidation(reply, p.error);
+    const ip = p.data.ip ?? req.ip;
+    const wait = limiter.check(ip);
+    if (wait > 0) {
+      reply.header("Retry-After", String(wait));
+      return sendError(reply, 429, "RATE_LIMITED", "Too many sign-in attempts; try again later", { retryAfterSeconds: wait });
+    }
+    const r = await login(db, { ...p.data, ip });
+    if (!r.ok) {
+      limiter.fail(ip);
+      req.log.warn({ email: p.data.email.toLowerCase(), ip, code: r.code }, "admin login failed");
+      if (r.code === "LOCKED") return sendError(reply, 423, "LOCKED", "Account locked after too many attempts", { retryAfterSeconds: r.retryAfterSeconds });
+      return sendError(reply, 401, "INVALID_LOGIN", "Wrong email or password");
+    }
+    req.log.info({ user: r.user.email, ip }, "admin login");
+    return { token: r.token, expiresAt: r.expiresAt.toISOString(), user: r.user };
+  });
+
+  app.post("/v1/admin/auth/logout", { preHandler: admin }, async (req) => {
+    const h = req.headers.authorization ?? "";
+    await logout(db, h.slice(7).trim());
+    return { ok: true };
+  });
+
+  app.get("/v1/admin/me", { preHandler: admin }, async (req) => ({ user: (req as AdminRequest).admin ?? null }));
+
+  // ---- admin (signed-in staff, or the admin token for scripts) ---------------------------------
+
+  app.get("/v1/admin/summary", { preHandler: admin }, async () => dashboardSummary(db));
 
   const ListQuery = z.object({
     status: z
@@ -123,6 +168,10 @@ export function buildApp(deps: AppDeps): FastifyInstance {
     from: z.coerce.date().optional(),
     to: z.coerce.date().optional(),
     q: z.string().trim().min(2).max(100).optional(),
+    /** unpaid: confirmed/assigned with no authorised or captured payment. */
+    payment: z.enum(["unpaid", "paid"]).optional(),
+    /** pickup (soonest first), -pickup (latest first), -created (newest booking first). */
+    sort: z.enum(["pickup", "-pickup", "-created"]).optional(),
     limit: z.coerce.number().int().min(1).max(200).default(50),
     offset: z.coerce.number().int().min(0).default(0),
   });
@@ -145,8 +194,16 @@ export function buildApp(deps: AppDeps): FastifyInstance {
     to: z.enum(BOOKING_STATUSES),
     note: z.string().trim().max(1000).optional(),
     rowVersion: z.number().int().positive().optional(),
-    /** Who did it, for the audit trail (until admin logins exist). */
+    /** Who did it, for the audit trail, when calling with the admin token (sessions know already). */
     by: z.string().trim().max(80).optional(),
+    /** Required when moving to `assigned`. */
+    driver: z
+      .object({
+        name: z.string().trim().min(2).max(80),
+        phone: z.string().trim().max(30).optional(),
+        vehicleReg: z.string().trim().max(12).optional(),
+      })
+      .optional(),
   });
 
   app.post("/v1/admin/bookings/:ref/status", { preHandler: admin }, async (req, reply) => {
@@ -154,10 +211,14 @@ export function buildApp(deps: AppDeps): FastifyInstance {
     if (!ref.success) return sendError(reply, 404, "NOT_FOUND", "No such booking");
     const p = StatusBody.safeParse(req.body);
     if (!p.success) return sendValidation(reply, p.error);
+    if (p.data.to === "assigned" && !p.data.driver) {
+      return sendError(reply, 400, "DRIVER_REQUIRED", "Say who is driving when assigning a booking");
+    }
     const r = await transitionBooking(db, ref.data, p.data.to as BookingStatus, "admin", {
       note: p.data.note,
       rowVersion: p.data.rowVersion,
-      actorLabel: p.data.by ? `admin:${p.data.by}` : "admin",
+      actorLabel: actorOf(req, p.data.by),
+      driver: p.data.driver,
     });
     if (r.ok) return r;
     if (r.code === "NOT_FOUND") return sendError(reply, 404, r.code, "No such booking");
@@ -170,7 +231,7 @@ export function buildApp(deps: AppDeps): FastifyInstance {
     const ref = REF.safeParse((req.params as { ref: string }).ref);
     const p = NoteBody.safeParse(req.body);
     if (!p.success) return sendValidation(reply, p.error);
-    if (!ref.success || !(await addNote(db, ref.data, p.data.text, p.data.by ? `admin:${p.data.by}` : "admin"))) {
+    if (!ref.success || !(await addNote(db, ref.data, p.data.text, actorOf(req, p.data.by)))) {
       return sendError(reply, 404, "NOT_FOUND", "No such booking");
     }
     return reply.code(201).send({ ok: true });
@@ -179,7 +240,7 @@ export function buildApp(deps: AppDeps): FastifyInstance {
   app.post("/v1/admin/bookings/:ref/payment-link", { preHandler: admin }, async (req, reply) => {
     const ref = REF.safeParse((req.params as { ref: string }).ref);
     if (!ref.success) return sendError(reply, 404, "NOT_FOUND", "No such booking");
-    const r = await createPaymentLink(db, deps.payments, ref.data, "admin");
+    const r = await createPaymentLink(db, deps.payments, ref.data, actorOf(req));
     if (r.ok) return reply.code(201).send(r);
     return sendError(reply, r.code === "NOT_FOUND" ? 404 : r.code === "NOT_PAYABLE" ? 409 : 502, r.code, r.message);
   });

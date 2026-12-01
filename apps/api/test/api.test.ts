@@ -6,6 +6,7 @@ import path from "node:path";
 import { buildApp } from "../src/app";
 import { stubProvider } from "../src/payments/provider";
 import { importRecords } from "../src/services/import";
+import { createAdminUser } from "../src/services/admin-auth";
 
 // Runs against a real Postgres. Set TEST_DATABASE_URL to an empty database you don't mind
 // being wiped, e.g. postgres://capitallanes:devpass@localhost/capitallanes_test
@@ -59,7 +60,7 @@ describe.skipIf(!url)("API against Postgres", () => {
     await migrateAndSeed(url!, path.join(__dirname, "../../../packages/db/drizzle"));
   });
   beforeEach(async () => {
-    await db.execute(sql`truncate payment_events, payments, booking_events, bookings, quotes, customers restart identity cascade`);
+    await db.execute(sql`truncate payment_events, payments, booking_events, bookings, quotes, customers, admin_sessions, admin_users restart identity cascade`);
   });
   afterAll(async () => {
     await app.close();
@@ -154,7 +155,7 @@ describe.skipIf(!url)("API against Postgres", () => {
 
     const ok = await app.inject({ method: "POST", url: `/v1/admin/bookings/${ref}/status`, payload: { to: "confirmed", by: "emon", rowVersion: 1 }, headers: adm });
     expect(ok.json()).toMatchObject({ ok: true, from: "requested", to: "confirmed", rowVersion: 2 });
-    const stale = await app.inject({ method: "POST", url: `/v1/admin/bookings/${ref}/status`, payload: { to: "assigned", rowVersion: 1 }, headers: adm });
+    const stale = await app.inject({ method: "POST", url: `/v1/admin/bookings/${ref}/status`, payload: { to: "assigned", rowVersion: 1, driver: { name: "Sam" } }, headers: adm });
     expect(stale.json().error.code).toBe("CONFLICT");
 
     await app.inject({ method: "POST", url: `/v1/admin/bookings/${ref}/notes`, payload: { text: "Flight BA123" }, headers: adm });
@@ -196,5 +197,91 @@ describe.skipIf(!url)("API against Postgres", () => {
     const detail = (await app.inject({ url: `/v1/admin/bookings/${created.reference}`, headers: adm })).json();
     expect(detail.booking.price).toEqual(created.price);
     expect(detail.events[0].actor).toBe("import");
+  });
+  describe("dashboard sign-in", () => {
+    const PW = "correct horse battery staple";
+    const signIn = (password = PW, ip = "203.0.113.5") =>
+      app.inject({ method: "POST", url: "/v1/admin/auth/login", payload: { email: "Emon@Example.com", password, ip }, headers: svc });
+
+    it("signs in, names the person in the audit trail, and signs out", async () => {
+      await createAdminUser(db, { email: "emon@example.com", name: "Emon", password: PW, role: "owner" });
+      // Only the website's server (service token) may call login.
+      expect((await app.inject({ method: "POST", url: "/v1/admin/auth/login", payload: { email: "emon@example.com", password: PW } })).statusCode).toBe(401);
+
+      const r = await signIn();
+      expect(r.statusCode).toBe(200);
+      const { token, user } = r.json();
+      expect(token).toMatch(/^cls_/);
+      expect(user).toMatchObject({ email: "emon@example.com", name: "Emon", role: "owner" });
+      const [stored] = await client`select token_hash from admin_sessions`;
+      expect(stored?.token_hash).not.toContain(token);
+
+      const auth = { authorization: `Bearer ${token}` };
+      expect((await app.inject({ url: "/v1/admin/me", headers: auth })).json().user.email).toBe("emon@example.com");
+
+      const ref = (await app.inject({ method: "POST", url: "/v1/bookings", payload: body(), headers: svc })).json().booking.reference;
+      await app.inject({ method: "POST", url: `/v1/admin/bookings/${ref}/status`, payload: { to: "confirmed", by: "someone-else" }, headers: auth });
+      const noDriver = await app.inject({ method: "POST", url: `/v1/admin/bookings/${ref}/status`, payload: { to: "assigned" }, headers: auth });
+      expect(noDriver.json().error.code).toBe("DRIVER_REQUIRED");
+      await app.inject({
+        method: "POST",
+        url: `/v1/admin/bookings/${ref}/status`,
+        payload: { to: "assigned", driver: { name: "John Smith", phone: "07700 900456", vehicleReg: "LC24 ABC" } },
+        headers: auth,
+      });
+      const detail = (await app.inject({ url: `/v1/admin/bookings/${ref}`, headers: auth })).json();
+      expect(detail.events.at(-2).actor).toBe("admin:emon@example.com");
+      expect(detail.driver).toMatchObject({ name: "John Smith", vehicleReg: "LC24 ABC", by: "admin:emon@example.com" });
+      expect(detail.customer).toMatchObject({ email: "ada@example.com" });
+
+      // Unassigning clears the driver.
+      await app.inject({ method: "POST", url: `/v1/admin/bookings/${ref}/status`, payload: { to: "confirmed" }, headers: auth });
+      expect((await app.inject({ url: `/v1/admin/bookings/${ref}`, headers: auth })).json().driver).toBeNull();
+
+      await app.inject({ method: "POST", url: "/v1/admin/auth/logout", headers: auth });
+      const after = await app.inject({ url: "/v1/admin/me", headers: auth });
+      expect(after.statusCode).toBe(401);
+      expect(after.json().error.code).toBe("SESSION_EXPIRED");
+    });
+
+    it("locks the account after five wrong passwords, and rejects forged or expired sessions", async () => {
+      await createAdminUser(db, { email: "emon@example.com", name: "Emon", password: PW });
+      for (let i = 0; i < 4; i++) expect((await signIn("wrong password!!", `198.51.100.${i}`)).statusCode).toBe(401);
+      expect((await signIn("wrong password!!", "198.51.100.9")).statusCode).toBe(423);
+      // Even the right password is refused while locked.
+      expect((await signIn(PW, "198.51.100.10")).statusCode).toBe(423);
+
+      await client`update admin_users set locked_until = null`;
+      const { token } = (await signIn(PW, "198.51.100.11")).json();
+      expect((await app.inject({ url: "/v1/admin/me", headers: { authorization: "Bearer cls_forged" } })).statusCode).toBe(401);
+      await client`update admin_sessions set last_seen_at = now() - interval '3 hours'`;
+      expect((await app.inject({ url: "/v1/admin/me", headers: { authorization: `Bearer ${token}` } })).statusCode).toBe(401);
+    });
+
+    it("rate-limits sign-in attempts per IP", async () => {
+      for (let i = 0; i < 10; i++) await signIn("nobody here", "192.0.2.77");
+      const r = await signIn(PW, "192.0.2.77");
+      expect(r.statusCode).toBe(429);
+      expect(Number(r.headers["retry-after"])).toBeGreaterThan(0);
+    });
+  });
+
+  it("summarises the queues for the dashboard", async () => {
+    const a = (await app.inject({ method: "POST", url: "/v1/bookings", payload: body(), headers: svc })).json().booking.reference;
+    const b = (await app.inject({ method: "POST", url: "/v1/bookings", payload: body(), headers: svc })).json().booking.reference;
+    await app.inject({ method: "POST", url: `/v1/admin/bookings/${b}/status`, payload: { to: "confirmed" }, headers: adm });
+    // A job from yesterday that was assigned but never closed.
+    const c = (await app.inject({ method: "POST", url: "/v1/bookings", payload: body(), headers: svc })).json().booking.reference;
+    await app.inject({ method: "POST", url: `/v1/admin/bookings/${c}/status`, payload: { to: "confirmed" }, headers: adm });
+    await app.inject({ method: "POST", url: `/v1/admin/bookings/${c}/status`, payload: { to: "assigned", driver: { name: "Sam" } }, headers: adm });
+    await client`update bookings set pickup_at = now() - interval '1 day' where reference = ${c}`;
+
+    const res = await app.inject({ url: "/v1/admin/summary", headers: adm });
+    const s = res.json();
+    expect(s.counts).toMatchObject({ needsConfirmation: 1, unassigned: 1, unassignedUrgent: 1, toClose: 1, awaitingPayment: 1, bookedToday: 3 });
+    expect(s.needsConfirmation.map((x: { reference: string }) => x.reference)).toEqual([a]);
+    expect(s.unassigned[0]).toMatchObject({ reference: b, payment: { status: "pending" } });
+    expect(s.toClose[0].driver.name).toBe("Sam");
+    expect(s.activity.length).toBeGreaterThan(0);
   });
 });

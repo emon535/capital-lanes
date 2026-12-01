@@ -214,6 +214,53 @@ export const paymentEvents = pgTable(
   (t) => [uniqueIndex("payment_events_provider_event_key").on(t.provider, t.eventId)],
 );
 
+/**
+ * Staff who can sign in to the admin dashboard. Created on the server with
+ * `node dist/admin-user.mjs create` (never from the website). Passwords are scrypt hashes.
+ */
+export const adminUsers = pgTable(
+  "admin_users",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    email: text("email").notNull(),
+    name: text("name").notNull(),
+    /** scrypt$N$r$p$salt$hash (base64url) */
+    passwordHash: text("password_hash").notNull(),
+    /** owner can manage other staff later; staff run bookings. Both see everything today. */
+    role: text("role").notNull().default("staff"),
+    active: boolean("active").notNull().default(true),
+    failedLogins: smallint("failed_logins").notNull().default(0),
+    lockedUntil: timestamp("locked_until", { withTimezone: true }),
+    lastLoginAt: timestamp("last_login_at", { withTimezone: true }),
+    ...timestamps,
+  },
+  (t) => [
+    uniqueIndex("admin_users_email_key").on(t.email),
+    check("admin_users_email_lower", sql`${t.email} = lower(${t.email})`),
+    check("admin_users_role", sql`${t.role} in ('owner', 'staff')`),
+  ],
+);
+
+/** Dashboard sign-ins. The browser holds the token; we store only its SHA-256. */
+export const adminSessions = pgTable(
+  "admin_sessions",
+  {
+    tokenHash: text("token_hash").primaryKey(),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => adminUsers.id, { onDelete: "cascade" }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    lastSeenAt: timestamp("last_seen_at", { withTimezone: true }).notNull().defaultNow(),
+    expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+    revokedAt: timestamp("revoked_at", { withTimezone: true }),
+    ip: text("ip"),
+    userAgent: text("user_agent"),
+  },
+  (t) => [index("admin_sessions_user_idx").on(t.userId), index("admin_sessions_expires_idx").on(t.expiresAt)],
+);
+
+export type AdminUserRow = typeof adminUsers.$inferSelect;
+
 export type BookingRow = typeof bookings.$inferSelect;
 export type CustomerRow = typeof customers.$inferSelect;
 export type PaymentRow = typeof payments.$inferSelect;

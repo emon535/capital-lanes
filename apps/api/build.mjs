@@ -2,12 +2,18 @@
 //   dist/server.mjs   the HTTP API
 //   dist/migrate.mjs  applies database migrations; dist/drizzle holds the SQL
 //   dist/import.mjs   loads the website's bookings.jsonl into the database
+//   dist/admin-user.mjs  creates / resets dashboard logins
 import { build } from "esbuild";
 import { cp, rm } from "node:fs/promises";
 
 await rm("dist", { recursive: true, force: true });
 await build({
-  entryPoints: { server: "src/server.ts", migrate: "src/migrate-cli.ts", import: "src/import-cli.ts" },
+  entryPoints: {
+    server: "src/server.ts",
+    migrate: "src/migrate-cli.ts",
+    import: "src/import-cli.ts",
+    "admin-user": "src/admin-user-cli.ts",
+  },
   outdir: "dist",
   outExtension: { ".js": ".mjs" },
   bundle: true,

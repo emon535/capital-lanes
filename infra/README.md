@@ -73,3 +73,18 @@ Everyday:
 - Database shell: `sudo -u postgres psql capitallanes`
 - Backups: `ls /var/backups/capitallanes`; restore with `pg_restore -d capitallanes --clean <file>`
 - Admin API: `curl -H "Authorization: Bearer $API_ADMIN_TOKEN" http://127.0.0.1:4000/v1/admin/bookings`
+
+### Admin dashboard (https://capitallanes.co.uk/admin)
+
+The dashboard is part of the website and talks to the API from the server, so nothing new is
+exposed: the API stays on 127.0.0.1. It needs `API_URL` + `API_SERVICE_TOKEN` in web.env (written by
+`setup-database.sh`). Make a login for each person, as root:
+
+```
+cd /var/www/capitallanes/current/apps/api
+node --env-file=/etc/capitallanes/api.env dist/admin-user.mjs create you@example.com "Your Name" --owner
+```
+
+It prints a generated password once (or pipe your own in with `--stdin`). Other commands:
+`password <email>` (new password, signs them out everywhere), `disable <email>`, `enable <email>`,
+`list`. Failed sign-ins are logged by the API (`journalctl -u capitallanes-api | grep "login failed"`).
