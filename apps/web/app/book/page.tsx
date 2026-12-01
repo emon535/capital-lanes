@@ -9,6 +9,7 @@ import {
   VEHICLE_SPECS,
   type VehicleClass,
 } from "@capitallanes/pricing";
+import { randomUUID } from "node:crypto";
 import { BookingForm } from "@/components/BookingForm";
 import { Bag, Users } from "@/components/home/Icons";
 import { SiteFooter, SiteNav } from "@/components/home/SiteChrome";
@@ -122,6 +123,7 @@ export default async function BookPage({ searchParams }: { searchParams: SP }) {
                   minDate={londonParts(new Date()).date}
                   phoneDisplay={CONTACT.phoneDisplay}
                   phoneHref={CONTACT.phoneHref}
+                  submissionId={randomUUID()}
                 />
               ) : (
                 <div className="book-now" role="status">

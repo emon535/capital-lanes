@@ -6,8 +6,8 @@
 #   DEPLOY_SSH_KEY  private key whose public half is in /home/deploy/.ssh/authorized_keys
 # Until DEPLOY_HOST is set, the workflow only checks and builds.
 #
-# API keys (Google Maps, Anthropic) are NOT here: they live only on the server
-# in /etc/capitallanes/web.env and are read when the site starts.
+# API keys (Google Maps, Anthropic), the database password and API tokens are NOT here:
+# they live only on the server in /etc/capitallanes/web.env and api.env.
 
 name: Check, build and deploy
 
@@ -27,6 +27,17 @@ permissions:
 jobs:
   build:
     runs-on: ubuntu-24.04
+    services:
+      # Throwaway database for the API tests.
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: capitallanes
+          POSTGRES_PASSWORD: ci-only-password
+          POSTGRES_DB: capitallanes_test
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U capitallanes" --health-interval 5s --health-timeout 5s --health-retries 10
     steps:
       - uses: actions/checkout@v4
 
@@ -44,6 +55,8 @@ jobs:
 
       - name: Tests
         run: pnpm test
+        env:
+          TEST_DATABASE_URL: postgres://capitallanes:ci-only-password@localhost:5432/capitallanes_test
 
       - name: Type check
         run: pnpm typecheck
@@ -54,12 +67,18 @@ jobs:
           NEXT_TELEMETRY_DISABLED: "1"
           NEXT_PUBLIC_SITE_URL: https://capitallanes.co.uk
 
-      - name: Package the site
+      - name: Build the API
+        run: pnpm build:api
+
+      - name: Package the site and API
         run: |
           set -euo pipefail
           S=apps/web/.next/standalone
           cp -r apps/web/.next/static "$S/apps/web/.next/static"
           cp -r apps/web/public "$S/apps/web/public"
+          # API: self-contained bundle + SQL migrations (see apps/api/build.mjs)
+          mkdir -p "$S/apps/api"
+          cp -r apps/api/dist "$S/apps/api/dist"
           # Never ship secrets, even by accident.
           if find "$S" -name '.env*' -not -path '*/node_modules/*' | grep -q .; then
             echo "A .env file ended up in the build. Refusing to package it." >&2

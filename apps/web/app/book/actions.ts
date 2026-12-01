@@ -3,15 +3,14 @@
 import { headers } from "next/headers";
 import {
   BookingFormSchema,
-  bookingPrice,
-  checkPickup,
-  londonIso,
-  newBookingId,
-  phoneE164,
+  CreateBookingSchema,
+  prepareBooking,
+  toCreateBookingInput,
   type BookingRecord,
 } from "@capitallanes/booking";
 import { CONTACT } from "@/content/site";
 import { businessEmail, customerEmail } from "@/lib/booking/emails";
+import { apiEnabled, createBookingViaApi } from "@/lib/booking/api";
 import { bookingLimited } from "@/lib/booking/limit";
 import { bookingEnabled, mailConfig, sendEmail } from "@/lib/booking/mail";
 import { saveBooking } from "@/lib/booking/store";
@@ -33,9 +32,35 @@ export type BookingState =
       email: string;
       finalPence: number;
       customerEmailSent: boolean;
+      /** Ticked first ride, but an earlier booking matched their email or phone. */
+      firstRideRefused?: boolean;
     };
 
 const CALL_US = `Please call ${CONTACT.phoneDisplay} or message us on WhatsApp and we will book it for you.`;
+
+/** API / pricing error code -> what the customer sees. */
+function apiFailure(code: string, details?: unknown): [string, Partial<Extract<BookingState, { status: "error" }>>] {
+  switch (code) {
+    case "TOO_SOON":
+      return [
+        `Online bookings need at least an hour's notice. For a sooner pick-up, call ${CONTACT.phoneDisplay}.`,
+        { fieldErrors: { time: "Please choose a later time" } },
+      ];
+    case "INVALID_TIME":
+      return ["Please check the journey date and time.", { fieldErrors: { time: "Please choose a later time" } }];
+    case "PRICE_CHANGED": {
+      const n = (details as { newQuotedPence?: unknown } | undefined)?.newQuotedPence;
+      return [
+        "The price changed for the time you picked. Please check the new price and send again.",
+        typeof n === "number" ? { newQuotedPence: n } : {},
+      ];
+    }
+    case "UNPRICEABLE":
+      return [`We could not price this journey online just now. ${CALL_US}`, {}];
+    default:
+      return [`Sorry, we could not take your booking online just now. ${CALL_US}`, {}];
+  }
+}
 
 /** Plain string values from the form, to put back in the boxes if something is wrong. */
 function formValues(fd: FormData) {
@@ -73,64 +98,42 @@ export async function submitBooking(_prev: BookingState, fd: FormData): Promise<
   }
   const f = parsed.data;
 
-  const pickup = checkPickup(f.date, f.time);
-  if (!pickup.ok) {
-    return fail(
-      pickup.reason === "TOO_SOON"
-        ? `Online bookings need at least an hour's notice. For a sooner pick-up, call ${CONTACT.phoneDisplay}.`
-        : "Please check the journey date and time.",
-      { fieldErrors: { time: "Please choose a later time" } },
-    );
+  // Price again on the server (the form's price is display only) and store the booking.
+  // With the API configured it goes into Postgres; otherwise the email-only flow below.
+  const input = toCreateBookingInput(f, values.s);
+  const submissionId = /^[\w-]{8,100}$/.test(values.submissionId ?? "") ? values.submissionId : undefined;
+  let record: BookingRecord;
+  let stored: { saved: boolean; where: "database" | "file" | "none" };
+
+  const viaApi = apiEnabled() ? await createBookingViaApi(input, submissionId) : null;
+  if (viaApi?.ok) {
+    record = viaApi.booking;
+    stored = { saved: true, where: "database" };
+    if (viaApi.replayed) {
+      // Double submit: already booked and emailed the first time.
+      return {
+        status: "done",
+        reference: record.reference,
+        email: record.customer.email,
+        finalPence: record.price.finalPence,
+        customerEmailSent: true,
+        firstRideRefused: record.price.firstRideClaimed && record.price.firstRideApplied === false,
+      };
+    }
+  } else if (viaApi && viaApi.code !== "UNREACHABLE" && viaApi.status < 500) {
+    return fail(...apiFailure(viaApi.code, viaApi.details));
+  } else {
+    // No API, or it is down: never lose the booking. Price locally, keep a JSONL copy, email it.
+    if (viaApi) console.error(`[booking] API unavailable (${viaApi.code} ${viaApi.status}); using email-only fallback`);
+    const parsedInput = CreateBookingSchema.safeParse(input);
+    if (!parsedInput.success) return fail("Please check the highlighted details.");
+    const prepared = await prepareBooking(parsedInput.data, { quote: quoteForJourney, firstRideEligible: true });
+    if (!prepared.ok) return fail(...apiFailure(prepared.code, "newQuotedPence" in prepared ? { newQuotedPence: prepared.newQuotedPence } : undefined));
+    record = prepared.record;
+    const file = await saveBooking(record);
+    stored = { saved: file.saved, where: file.configured ? "file" : "none" };
   }
 
-  // Price again on the server. The form's price is display only.
-  const q = await quoteForJourney({
-    from: f.from,
-    fromId: f.fromId,
-    to: f.to,
-    toId: f.toId,
-    vehicles: [f.car],
-    time: f.time,
-    sessionToken: values.s,
-  });
-  const quote = q.ok ? q.quotes[f.car] : undefined;
-  if (!q.ok || !quote) return fail(`We could not price this journey online just now. ${CALL_US}`);
-
-  if (f.shownPence !== undefined && f.shownPence !== quote.pricePence) {
-    return fail("The price changed for the time you picked. Please check the new price and send again.", {
-      newQuotedPence: quote.pricePence,
-    });
-  }
-
-  const now = new Date();
-  const record: BookingRecord = {
-    reference: newBookingId(now),
-    version: 1,
-    source: "web",
-    status: "requested",
-    createdAt: londonIso(now),
-    customer: { name: f.name, email: f.email, phone: phoneE164(f.phone)! },
-    journey: {
-      pickup: { text: f.from, placeId: f.fromId, postcode: q.pickup.postcode },
-      dropoff: { text: f.to, placeId: f.toId, postcode: q.dropoff.postcode },
-      pickupAt: londonIso(pickup.at),
-      passengers: f.pax,
-      vehicleClass: f.car,
-      distanceMeters: q.route?.distanceMeters,
-      durationSeconds: q.route?.durationSeconds,
-      priceKind: quote.kind,
-    },
-    price: { ...bookingPrice(quote.pricePence, f.firstRide), firstRideClaimed: f.firstRide },
-    promoCode: f.promoCode,
-    payment: { method: f.payment, status: "pending" },
-    extra: {
-      bags: f.bags !== undefined && /^\d+$/.test(f.bags) ? Number(f.bags) : undefined,
-      quoteNote: f.note,
-      driverNotes: f.driverNotes,
-    },
-  };
-
-  const stored = await saveBooking(record);
   const cfg = mailConfig();
   const biz = businessEmail(record);
   const toBusiness = await sendEmail({
@@ -139,10 +142,13 @@ export async function submitBooking(_prev: BookingState, fd: FormData): Promise<
     idempotencyKey: `${record.reference}-business`,
     ...biz,
   });
-  if (!toBusiness.ok) {
+  if (!toBusiness.ok && stored.where === "database") {
+    // The booking is safe in the database; staff see it there. Log loudly and carry on.
+    console.error(`[booking] ${record.reference} business email failed; booking is in the database`);
+  } else if (!toBusiness.ok) {
     // Without the business email nobody would see the booking, so ask the customer to call.
     // The record (if stored) and this log line keep the details for follow-up.
-    console.error(`[booking] ${record.reference} business email failed (stored=${stored.saved})`, JSON.stringify(record));
+    console.error(`[booking] ${record.reference} business email failed (stored=${stored.where}:${stored.saved})`, JSON.stringify(record));
     return fail(`Sorry, we could not send your booking just now (reference ${record.reference}). ${CALL_US}`);
   }
 
@@ -154,12 +160,13 @@ export async function submitBooking(_prev: BookingState, fd: FormData): Promise<
     ...cust,
   });
 
-  console.log(`[booking] ${record.reference} ${record.journey.vehicleClass} ${record.journey.pickupAt} stored=${stored.saved}`);
+  console.log(`[booking] ${record.reference} ${record.journey.vehicleClass} ${record.journey.pickupAt} stored=${stored.where}:${stored.saved}`);
   return {
     status: "done",
     reference: record.reference,
     email: record.customer.email,
     finalPence: record.price.finalPence,
     customerEmailSent: toCustomer.ok,
+    firstRideRefused: record.price.firstRideClaimed && record.price.firstRideApplied === false,
   };
 }
