@@ -7,6 +7,9 @@ coverage/
 .DS_Store
 *.log
 
+# Local booking data and dev email outbox (customer details: never commit)
+.data/
+
 # Secrets. This repo is PUBLIC: never commit keys.
 .env
 .env.*

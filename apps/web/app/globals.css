@@ -2003,3 +2003,209 @@ body {
 .offer .ph img {
   padding: 6% 5% 10%;
 }
+
+/* Online booking (/book), Nov 2026 */
+.offer .book-btn {
+  margin-top: 8px;
+  padding: 10px 18px;
+  font-size: 12px;
+}
+.bk-car {
+  display: grid;
+  grid-template-columns: 120px 1fr;
+  gap: 14px;
+  align-items: center;
+  margin: 18px 0 16px;
+  padding: 12px;
+  border: 1px solid var(--color-k6);
+  background:
+    radial-gradient(60% 55% at 30% 58%, rgba(255, 255, 255, 0.07), transparent 70%),
+    var(--color-k3);
+}
+.bk-car img {
+  width: 100%;
+  height: auto;
+}
+.bk-car b {
+  display: block;
+  font-family: var(--font-serif);
+  font-size: 22px;
+  font-weight: 500;
+}
+.bk-car .cap {
+  margin: 6px 0 0;
+}
+.bk-form {
+  margin-top: 24px;
+  display: grid;
+  gap: 26px;
+}
+.bk-form fieldset {
+  display: grid;
+  gap: 10px;
+  border: 0;
+  margin: 0;
+  padding: 0;
+  min-width: 0;
+}
+.bk-form legend {
+  margin-bottom: 12px;
+}
+.bk-form .q2 {
+  margin: 0;
+}
+.bk-form textarea {
+  width: 100%;
+  background: transparent;
+  border: 0;
+  outline: 0;
+  resize: vertical;
+  color: var(--color-t1);
+  font: inherit;
+  font-size: 15px;
+  padding: 2px 0;
+}
+.bk-form textarea::placeholder {
+  color: var(--color-t3);
+}
+.qf.bad {
+  border-color: rgba(230, 120, 100, 0.8);
+}
+.qf .err {
+  display: block;
+  margin-top: 4px;
+  font-size: 12px;
+  color: #f0a08f;
+}
+.hp {
+  position: absolute;
+  left: -10000px;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+}
+.bk-check {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 14px 16px;
+  border: 1px solid rgba(212, 176, 106, 0.45);
+  background: rgba(212, 176, 106, 0.06);
+  cursor: pointer;
+  font-size: 14px;
+  color: var(--color-gold-light);
+}
+.bk-check span {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+.bk-check input,
+.bk-pay input {
+  accent-color: var(--color-gold);
+  width: 18px;
+  height: 18px;
+  flex: none;
+}
+.bk-pay label {
+  display: flex;
+  gap: 12px;
+  align-items: flex-start;
+  padding: 14px 16px;
+  border: 1px solid var(--color-k6);
+  background: var(--color-k4);
+  cursor: pointer;
+}
+.bk-pay label.on {
+  border-color: rgba(212, 176, 106, 0.7);
+}
+.bk-pay b {
+  display: block;
+  font-weight: 500;
+  font-size: 15px;
+}
+.bk-pay small {
+  display: block;
+  margin-top: 4px;
+  font-size: 12px;
+  line-height: 1.55;
+  color: var(--color-t2);
+}
+.bk-price {
+  margin: 6px 0 0;
+  border-top: 1px solid var(--color-k6);
+}
+.bk-price > div {
+  display: flex;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 10px 0;
+  border-bottom: 1px solid var(--color-k6);
+  font-size: 14px;
+  color: var(--color-t2);
+}
+.bk-price dd {
+  color: var(--color-t1);
+}
+.bk-price dd.was {
+  text-decoration: line-through;
+  color: var(--color-t3);
+}
+.bk-price .total dt {
+  color: var(--color-t1);
+  font-weight: 500;
+}
+.bk-price .total dd {
+  font-family: var(--font-serif);
+  font-size: 34px;
+  line-height: 1;
+  color: var(--color-gold-light);
+}
+.bk-form > .btn {
+  justify-self: start;
+}
+.bk-form .bk-alert {
+  margin: 0;
+}
+.fine-print {
+  margin-top: -12px;
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--color-t3);
+}
+.bk-done {
+  margin-top: 24px;
+  padding: 28px;
+  border: 1px solid rgba(212, 176, 106, 0.5);
+  background: var(--color-k4);
+  display: grid;
+  gap: 12px;
+}
+.bk-done .tick {
+  width: 44px;
+  height: 44px;
+  display: grid;
+  place-items: center;
+  border: 1px solid var(--color-gold);
+  border-radius: 50%;
+  color: var(--color-gold);
+}
+.bk-done h2 {
+  font-family: var(--font-serif);
+  font-size: 30px;
+  font-weight: 500;
+}
+.bk-done h2 em {
+  color: var(--color-gold-light);
+  font-style: normal;
+  letter-spacing: 0.04em;
+}
+.bk-done p {
+  font-size: 14px;
+  line-height: 1.65;
+  color: var(--color-t2);
+}
+.bk-done a {
+  color: var(--color-gold-light);
+  text-decoration: underline;
+}

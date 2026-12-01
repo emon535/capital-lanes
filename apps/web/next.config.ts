@@ -3,7 +3,7 @@ import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
   // Workspace packages ship TypeScript source.
-  transpilePackages: ["@capitallanes/pricing"],
+  transpilePackages: ["@capitallanes/pricing", "@capitallanes/booking"],
   poweredByHeader: false,
   // Self-contained server build for the VPS (see infra/README.md).
   output: "standalone",
