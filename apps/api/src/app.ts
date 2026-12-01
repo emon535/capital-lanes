@@ -1,16 +1,17 @@
-import Fastify, { type FastifyInstance } from "fastify";
+import Fastify, { type FastifyInstance, type FastifyReply } from "fastify";
 import { z } from "zod";
 import { BOOKING_STATUSES, CreateBookingSchema, nextStatuses, type BookingStatus } from "@capitallanes/booking";
-import { vehicleClasses, type Db } from "@capitallanes/db";
+import { bookings, vehicleClasses, type Db } from "@capitallanes/db";
 import { VEHICLE_CLASSES } from "@capitallanes/pricing";
-import { asc, sql } from "drizzle-orm";
+import { asc, eq, sql } from "drizzle-orm";
 import { requireAdmin, requireToken, sameSecret, type AdminRequest, loginLimiter } from "./auth";
 import type { Config } from "./config";
 import { sendError, sendValidation } from "./errors";
 import type { PaymentProvider } from "./payments/provider";
 import { login, logout } from "./services/admin-auth";
-import { addNote, createBooking, getBooking, listBookings, transitionBooking, type QuoteFn } from "./services/bookings";
+import { addNote, changeDriver, createBooking, getBooking, listBookings, transitionBooking, type QuoteFn } from "./services/bookings";
 import { dashboardSummary } from "./services/dashboard";
+import { checkDriverFor, createDriver, DriverInput, getDriver, listDrivers, updateDriver } from "./services/drivers";
 import { createPaymentLink, recordWorldpayEvent } from "./services/payments";
 
 export interface AppDeps {
@@ -190,40 +191,118 @@ export function buildApp(deps: AppDeps): FastifyInstance {
     return { ...b, allowedNext: nextStatuses(b.booking.status, "admin") };
   });
 
+  const DriverText = z.object({
+    name: z.string().trim().min(2).max(80),
+    phone: z.string().trim().max(30).optional(),
+    vehicleReg: z.string().trim().max(12).optional(),
+  });
+
   const StatusBody = z.object({
     to: z.enum(BOOKING_STATUSES),
     note: z.string().trim().max(1000).optional(),
     rowVersion: z.number().int().positive().optional(),
     /** Who did it, for the audit trail, when calling with the admin token (sessions know already). */
     by: z.string().trim().max(80).optional(),
-    /** Required when moving to `assigned`. */
-    driver: z
-      .object({
-        name: z.string().trim().min(2).max(80),
-        phone: z.string().trim().max(30).optional(),
-        vehicleReg: z.string().trim().max(12).optional(),
-      })
-      .optional(),
+    /** Moving to `assigned` needs driverId (from the drivers list) or a free-text driver. */
+    driverId: z.uuid().optional(),
+    driver: DriverText.optional(),
+    /** Assign even if the driver has another job within 2 hours. */
+    allowClash: z.boolean().optional(),
   });
+
+  /** Resolves who drives: a driver profile (checked) or a one-off free-text driver. */
+  async function resolveDriver(reference: string, body: { driverId?: string; driver?: z.infer<typeof DriverText>; allowClash?: boolean }) {
+    if (body.driverId) {
+      const b = await db.query.bookings.findFirst({ where: eq(bookings.reference, reference), columns: { id: true, pickupAt: true } });
+      if (!b) return { ok: false as const, status: 404, code: "NOT_FOUND", message: "No such booking" };
+      const c = await checkDriverFor(db, body.driverId, b.pickupAt, b.id, body.allowClash);
+      return c.ok ? c : { ...c, status: c.code === "DRIVER_NOT_FOUND" ? 404 : 409 };
+    }
+    if (body.driver) return { ok: true as const, snapshot: body.driver };
+    return { ok: false as const, status: 400, code: "DRIVER_REQUIRED", message: "Say who is driving when assigning a booking" };
+  }
+
+  const sendTransition = (reply: FastifyReply, r: Awaited<ReturnType<typeof transitionBooking>>, to: string) => {
+    if (r.ok) return r;
+    if (r.code === "NOT_FOUND") return sendError(reply, 404, r.code, "No such booking");
+    if (r.code === "CONFLICT") return sendError(reply, 409, r.code, "Booking changed since you loaded it; reload and try again");
+    return sendError(reply, 409, r.code, `Cannot go from ${r.from} to ${to}`, { from: r.from, allowed: nextStatuses(r.from!, "admin") });
+  };
 
   app.post("/v1/admin/bookings/:ref/status", { preHandler: admin }, async (req, reply) => {
     const ref = REF.safeParse((req.params as { ref: string }).ref);
     if (!ref.success) return sendError(reply, 404, "NOT_FOUND", "No such booking");
     const p = StatusBody.safeParse(req.body);
     if (!p.success) return sendValidation(reply, p.error);
-    if (p.data.to === "assigned" && !p.data.driver) {
-      return sendError(reply, 400, "DRIVER_REQUIRED", "Say who is driving when assigning a booking");
+    let driver;
+    if (p.data.to === "assigned") {
+      const d = await resolveDriver(ref.data, p.data);
+      if (!d.ok) return sendError(reply, d.status, d.code, d.message, "details" in d ? d.details : undefined);
+      driver = d.snapshot;
     }
     const r = await transitionBooking(db, ref.data, p.data.to as BookingStatus, "admin", {
       note: p.data.note,
       rowVersion: p.data.rowVersion,
       actorLabel: actorOf(req, p.data.by),
-      driver: p.data.driver,
+      driver,
     });
-    if (r.ok) return r;
-    if (r.code === "NOT_FOUND") return sendError(reply, 404, r.code, "No such booking");
-    if (r.code === "CONFLICT") return sendError(reply, 409, r.code, "Booking changed since you loaded it; reload and try again");
-    return sendError(reply, 409, r.code, `Cannot go from ${r.from} to ${p.data.to}`, { from: r.from, allowed: nextStatuses(r.from!, "admin") });
+    return sendTransition(reply, r, p.data.to);
+  });
+
+  const DriverBody = z.object({
+    rowVersion: z.number().int().positive().optional(),
+    note: z.string().trim().max(1000).optional(),
+    by: z.string().trim().max(80).optional(),
+    driverId: z.uuid().optional(),
+    driver: DriverText.optional(),
+    allowClash: z.boolean().optional(),
+  });
+
+  app.post("/v1/admin/bookings/:ref/driver", { preHandler: admin }, async (req, reply) => {
+    const ref = REF.safeParse((req.params as { ref: string }).ref);
+    if (!ref.success) return sendError(reply, 404, "NOT_FOUND", "No such booking");
+    const p = DriverBody.safeParse(req.body);
+    if (!p.success) return sendValidation(reply, p.error);
+    const d = await resolveDriver(ref.data, p.data);
+    if (!d.ok) return sendError(reply, d.status, d.code, d.message, "details" in d ? d.details : undefined);
+    const r = await changeDriver(db, ref.data, d.snapshot, { actorLabel: actorOf(req, p.data.by), rowVersion: p.data.rowVersion, note: p.data.note });
+    return sendTransition(reply, r, "assigned");
+  });
+
+  // ---- drivers -----------------------------------------------------------------------------------
+
+  const ID = z.uuid();
+
+  app.get("/v1/admin/drivers", { preHandler: admin }, async (req) => {
+    const all = (req.query as { all?: string }).all === "1";
+    return { data: await listDrivers(db, { includeInactive: all }) };
+  });
+
+  app.post("/v1/admin/drivers", { preHandler: admin }, async (req, reply) => {
+    const p = DriverInput.safeParse(req.body);
+    if (!p.success) return sendValidation(reply, p.error);
+    const r = await createDriver(db, p.data);
+    if (!r.ok) return sendError(reply, 409, r.code, "Another driver already has this phone number");
+    req.log.info({ driver: r.driver.id, by: actorOf(req) }, "driver created");
+    return reply.code(201).send({ driver: r.driver });
+  });
+
+  app.get("/v1/admin/drivers/:id", { preHandler: admin }, async (req, reply) => {
+    const id = ID.safeParse((req.params as { id: string }).id);
+    const d = id.success ? await getDriver(db, id.data) : null;
+    if (!d) return sendError(reply, 404, "NOT_FOUND", "No such driver");
+    return d;
+  });
+
+  app.patch("/v1/admin/drivers/:id", { preHandler: admin }, async (req, reply) => {
+    const id = ID.safeParse((req.params as { id: string }).id);
+    if (!id.success) return sendError(reply, 404, "NOT_FOUND", "No such driver");
+    const p = DriverInput.partial().safeParse(req.body);
+    if (!p.success) return sendValidation(reply, p.error);
+    const r = await updateDriver(db, id.data, p.data);
+    if (!r.ok) return r.code === "NOT_FOUND" ? sendError(reply, 404, r.code, "No such driver") : sendError(reply, 409, r.code, "Another driver already has this phone number");
+    req.log.info({ driver: id.data, by: actorOf(req) }, "driver updated");
+    return { driver: r.driver };
   });
 
   const NoteBody = z.object({ text: z.string().trim().min(1).max(2000), by: z.string().trim().max(80).optional() });

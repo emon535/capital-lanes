@@ -11,6 +11,7 @@ export interface AdminUser {
 }
 
 export interface Assignment {
+  driverId?: string;
   name: string;
   phone?: string;
   vehicleReg?: string;
@@ -79,4 +80,52 @@ export interface Summary {
   toClose: AdminBooking[];
   awaitingPayment: AdminBooking[];
   activity: (BookingEvent & { reference: string; leadName: string })[];
+}
+
+export interface Driver {
+  id: string;
+  name: string;
+  phone: string;
+  email: string | null;
+  phvLicenceNumber: string | null;
+  phvLicenceExpires: string | null;
+  drivingLicenceExpires: string | null;
+  vehicleReg: string | null;
+  vehicleDescription: string | null;
+  vehicleClass: string | null;
+  vehicleLicenceExpires: string | null;
+  notes: string | null;
+  active: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface LicenceStatus {
+  expired: string[];
+  expiring: { label: string; date: string }[];
+}
+
+export type DriverListItem = Driver & {
+  upcomingJobs: number;
+  completedJobs: number;
+  nextPickupAt: string | null;
+  licences: LicenceStatus;
+};
+
+export interface DriverJob {
+  reference: string;
+  status: import("@capitallanes/booking").BookingStatus;
+  pickupAt: string;
+  pickup: { text: string };
+  dropoff: { text: string };
+  vehicleClass: string;
+  leadName: string;
+  finalPence: number;
+}
+
+export interface DriverDetail {
+  driver: Driver;
+  licences: LicenceStatus;
+  upcoming: DriverJob[];
+  recent: DriverJob[];
 }

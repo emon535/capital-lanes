@@ -2,8 +2,8 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { CopyButton } from "@/components/admin/CopyButton";
 import { PaymentBadge, StatusBadge } from "@/components/admin/Badges";
-import { NoteForm, PaymentLinkForm, StatusActions } from "@/components/admin/Forms";
-import { getBooking } from "@/lib/admin/data";
+import { AssignForm, NoteForm, PaymentLinkForm, StatusActions } from "@/components/admin/Forms";
+import { getBooking, listDrivers } from "@/lib/admin/data";
 import { ApiError } from "@/lib/admin/session";
 import {
   actorLabel,
@@ -43,6 +43,8 @@ function eventText(e: BookingEvent) {
       if (e.toStatus === "assigned" && e.data?.driver) return `Driver assigned: ${e.data.driver.name}${e.data.driver.vehicleReg ? ` (${e.data.driver.vehicleReg})` : ""}`;
       if (e.fromStatus === "assigned" && e.toStatus === "confirmed") return "Driver removed";
       return `${STATUS_LABEL[e.fromStatus!]} → ${STATUS_LABEL[e.toStatus!]}`;
+    case "driver_changed":
+      return `Driver changed${(e.data?.previous as { name?: string } | undefined)?.name ? ` from ${(e.data!.previous as { name: string }).name}` : ""} to ${e.data?.driver?.name ?? "?"}`;
     case "note":
       return "Note";
     case "payment":
@@ -57,7 +59,8 @@ const mins = (s?: number) => (s ? (s >= 3600 ? `${Math.floor(s / 3600)} h ${Math
 
 export default async function BookingPage({ params }: { params: Promise<{ ref: string }> }) {
   const { ref } = await params;
-  const d = await load(ref);
+  const [d, driverList] = await Promise.all([load(ref), listDrivers()]);
+  const driverOptions = driverList.map(({ id, name, vehicleReg, vehicleClass, vehicleDescription, licences }) => ({ id, name, vehicleReg, vehicleClass, vehicleDescription, licences }));
   const b = d.booking;
   const j = b.journey;
   const paid = b.payment.status === "paid";
@@ -271,7 +274,7 @@ export default async function BookingPage({ params }: { params: Promise<{ ref: s
               <div className="timeline" style={{ marginTop: 18 }}>
                 {[...d.events].reverse().map((e) => (
                   <div key={e.id} className="tl">
-                    <span className={`d ${e.type === "status_changed" ? "st" : e.type === "note" ? "nt" : ""}`} />
+                    <span className={`d ${e.type === "status_changed" || e.type === "driver_changed" ? "st" : e.type === "note" ? "nt" : ""}`} />
                     <div>
                       <div className="t">{eventText(e)}</div>
                       <div className="w">
@@ -292,7 +295,7 @@ export default async function BookingPage({ params }: { params: Promise<{ ref: s
               <h2>Next step</h2>
             </div>
             <div className="panel-b">
-              <StatusActions refId={b.reference} rowVersion={d.rowVersion} status={b.status} allowed={d.allowedNext} driver={d.driver} />
+              <StatusActions refId={b.reference} rowVersion={d.rowVersion} status={b.status} allowed={d.allowedNext} drivers={driverOptions} vehicleClass={j.vehicleClass} />
             </div>
           </section>
           <section className="panel">
@@ -304,9 +307,19 @@ export default async function BookingPage({ params }: { params: Promise<{ ref: s
                 <div className="driver-card">
                   <span className="av">{d.driver.name.slice(0, 1).toUpperCase()}</span>
                   <div style={{ minWidth: 0 }}>
-                    <div style={{ fontWeight: 600 }}>{d.driver.name}</div>
+                    <div style={{ fontWeight: 600 }}>
+                      {d.driver.driverId ? (
+                        <Link href={`/admin/drivers/${d.driver.driverId}`} className="gold">
+                          {d.driver.name}
+                        </Link>
+                      ) : (
+                        <>
+                          {d.driver.name} <span className="muted" style={{ fontWeight: 400, fontSize: 12 }}>(not on the list)</span>
+                        </>
+                      )}
+                    </div>
                     <div className="muted mono" style={{ fontSize: 12 }}>
-                      {[d.driver.phone, d.driver.vehicleReg].filter(Boolean).join(" · ") || "No phone or reg recorded"}
+                      {[d.driver.phone && ukPhone(d.driver.phone), d.driver.vehicleReg].filter(Boolean).join(" · ") || "No phone or reg recorded"}
                     </div>
                     <div className="muted" style={{ fontSize: 11, marginTop: 2 }}>
                       Assigned by {actorLabel(d.driver.by)}, {shortDate(d.driver.assignedAt)} {londonTime(d.driver.assignedAt)}
@@ -317,6 +330,16 @@ export default async function BookingPage({ params }: { params: Promise<{ ref: s
                 <p className="muted" style={{ fontSize: 13 }}>
                   {b.status === "requested" ? "Confirm the booking, then assign a driver." : b.status === "confirmed" ? "No driver yet." : "No driver was assigned."}
                 </p>
+              )}
+              {b.status === "assigned" && (
+                <details style={{ marginTop: 14 }}>
+                  <summary className="gold" style={{ fontSize: 13 }}>
+                    Change driver…
+                  </summary>
+                  <div style={{ marginTop: 10 }}>
+                    <AssignForm refId={b.reference} rowVersion={d.rowVersion} drivers={driverOptions} vehicleClass={j.vehicleClass} mode="change" current={d.driver?.driverId} />
+                  </div>
+                </details>
               )}
             </div>
           </section>

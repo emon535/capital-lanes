@@ -60,7 +60,7 @@ describe.skipIf(!url)("API against Postgres", () => {
     await migrateAndSeed(url!, path.join(__dirname, "../../../packages/db/drizzle"));
   });
   beforeEach(async () => {
-    await db.execute(sql`truncate payment_events, payments, booking_events, bookings, quotes, customers, admin_sessions, admin_users restart identity cascade`);
+    await db.execute(sql`truncate payment_events, payments, booking_events, bookings, quotes, customers, admin_sessions, admin_users, drivers restart identity cascade`);
   });
   afterAll(async () => {
     await app.close();
@@ -283,5 +283,72 @@ describe.skipIf(!url)("API against Postgres", () => {
     expect(s.unassigned[0]).toMatchObject({ reference: b, payment: { status: "pending" } });
     expect(s.toClose[0].driver.name).toBe("Sam");
     expect(s.activity.length).toBeGreaterThan(0);
+  });
+  describe("drivers", () => {
+    const newDriver = (over: Record<string, unknown> = {}) =>
+      app.inject({
+        method: "POST",
+        url: "/v1/admin/drivers",
+        headers: adm,
+        payload: { name: "Ali Khan", phone: "07700 900201", vehicleReg: "lc24 khn", vehicleClass: "executive", phvLicenceExpires: "2028-01-31", ...over },
+      });
+    const confirmed = async () => {
+      const ref = (await app.inject({ method: "POST", url: "/v1/bookings", payload: body(), headers: svc })).json().booking.reference;
+      await app.inject({ method: "POST", url: `/v1/admin/bookings/${ref}/status`, payload: { to: "confirmed" }, headers: adm });
+      return ref as string;
+    };
+
+    it("creates, lists and edits drivers; phone numbers are unique", async () => {
+      const r = await newDriver();
+      expect(r.statusCode).toBe(201);
+      const d = r.json().driver;
+      expect(d).toMatchObject({ phone: "+447700900201", vehicleReg: "LC24 KHN", active: true, email: null });
+      expect((await newDriver({ name: "Someone Else" })).json().error.code).toBe("PHONE_TAKEN");
+      expect((await newDriver({ phone: "12" })).statusCode).toBe(400);
+
+      const patched = await app.inject({ method: "PATCH", url: `/v1/admin/drivers/${d.id}`, headers: adm, payload: { active: false, notes: "On holiday" } });
+      expect(patched.json().driver).toMatchObject({ active: false, notes: "On holiday" });
+      expect((await app.inject({ url: "/v1/admin/drivers", headers: adm })).json().data).toHaveLength(0);
+      expect((await app.inject({ url: "/v1/admin/drivers?all=1", headers: adm })).json().data).toHaveLength(1);
+    });
+
+    it("assigns from a profile, refuses inactive / expired / double-booked drivers, and swaps drivers", async () => {
+      const ali = (await newDriver()).json().driver;
+      const sam = (await newDriver({ name: "Sam Lee", phone: "07700 900202", phvLicenceExpires: "2020-01-01" })).json().driver;
+      const a = await confirmed();
+      const ok = await app.inject({ method: "POST", url: `/v1/admin/bookings/${a}/status`, headers: adm, payload: { to: "assigned", driverId: ali.id } });
+      expect(ok.json()).toMatchObject({ ok: true, to: "assigned" });
+      const detail = (await app.inject({ url: `/v1/admin/bookings/${a}`, headers: adm })).json();
+      expect(detail.driver).toMatchObject({ driverId: ali.id, name: "Ali Khan", phone: "+447700900201", vehicleReg: "LC24 KHN" });
+
+      // Same pick-up time: clash unless allowed.
+      const b = await confirmed();
+      const busy = await app.inject({ method: "POST", url: `/v1/admin/bookings/${b}/status`, headers: adm, payload: { to: "assigned", driverId: ali.id } });
+      expect(busy.statusCode).toBe(409);
+      expect(busy.json().error).toMatchObject({ code: "DRIVER_BUSY", details: { clashes: [{ reference: a }] } });
+      const expired = await app.inject({ method: "POST", url: `/v1/admin/bookings/${b}/status`, headers: adm, payload: { to: "assigned", driverId: sam.id } });
+      expect(expired.json().error.code).toBe("LICENCE_EXPIRED");
+      const forced = await app.inject({ method: "POST", url: `/v1/admin/bookings/${b}/status`, headers: adm, payload: { to: "assigned", driverId: ali.id, allowClash: true } });
+      expect(forced.statusCode).toBe(200);
+
+      const one = (await app.inject({ url: `/v1/admin/drivers/${ali.id}`, headers: adm })).json();
+      expect(one.upcoming.map((j: { reference: string }) => j.reference).sort()).toEqual([a, b].sort());
+      expect((await app.inject({ url: "/v1/admin/drivers", headers: adm })).json().data.find((x: { id: string }) => x.id === ali.id).upcomingJobs).toBe(2);
+
+      // Swap b to a free-text driver without leaving assigned; the history keeps both.
+      const swap = await app.inject({ method: "POST", url: `/v1/admin/bookings/${b}/driver`, headers: adm, payload: { driver: { name: "Cover Driver" }, note: "Ali double-booked" } });
+      expect(swap.json()).toMatchObject({ ok: true, to: "assigned" });
+      const after = (await app.inject({ url: `/v1/admin/bookings/${b}`, headers: adm })).json();
+      expect(after.driver.name).toBe("Cover Driver");
+      expect(after.events.at(-1)).toMatchObject({ type: "driver_changed", data: { previous: { name: "Ali Khan" }, note: "Ali double-booked" } });
+
+      // Unassigning clears the link.
+      await app.inject({ method: "POST", url: `/v1/admin/bookings/${a}/status`, headers: adm, payload: { to: "confirmed" } });
+      expect((await app.inject({ url: `/v1/admin/drivers/${ali.id}`, headers: adm })).json().upcoming).toHaveLength(0);
+
+      await app.inject({ method: "PATCH", url: `/v1/admin/drivers/${ali.id}`, headers: adm, payload: { active: false } });
+      const inactive = await app.inject({ method: "POST", url: `/v1/admin/bookings/${a}/status`, headers: adm, payload: { to: "assigned", driverId: ali.id } });
+      expect(inactive.json().error.code).toBe("DRIVER_INACTIVE");
+    });
   });
 });

@@ -18,6 +18,7 @@ function activityText(a: Summary["activity"][number]) {
   if (a.type === "created") return "New booking request";
   if (a.type === "status_changed") return a.toStatus === "assigned" && a.data?.driver ? `Assigned to ${a.data.driver.name}` : `→ ${STATUS_LABEL[a.toStatus!]}`;
   if (a.type === "note") return "Note added";
+  if (a.type === "driver_changed") return `Driver changed to ${a.data?.driver?.name ?? "?"}`;
   if (a.type === "payment") return a.data?.action === "link_created" ? `Payment link ${a.data.amount ?? ""}` : "Payment update";
   return a.type;
 }
